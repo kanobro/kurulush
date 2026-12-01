@@ -1,0 +1,6 @@
+{
+  "name": "kurulush",
+  "private": true,
+  "type": "module",
+  "dependencies": { "@netlify/blobs": "latest", "nodemailer": "^6.9.0" }
+}
