@@ -32,6 +32,7 @@ p{margin:0}
 .in{width:100%;margin:0 0 10px;padding:13px 14px;border:1px solid var(--ln);border-radius:14px;background:var(--card)}
 textarea.in{min-height:110px;resize:vertical}
 .lb{font-size:14px;color:var(--mut);margin:6px 4px}
+.inchat .tb{display:none}
 .tb{display:flex;justify-content:space-around;margin:0 12px 10px;padding:6px;background:var(--card);border-radius:34px;position:relative;z-index:30;border:1px solid var(--ln)}
 .tb button{flex:1;background:none;border:0;border-radius:26px;padding:6px 2px;color:var(--mut);font-size:11px;display:flex;flex-direction:column;align-items:center;gap:2px;cursor:pointer}
 .tb button.on{background:var(--acs);color:var(--ac)}
@@ -482,7 +483,7 @@ function render(){
   if(S.step==="auth"){app.innerHTML=authView()+(S.sheet?sheet():"");if(S.auth.screen==="start")mountGoogle();return}
   if(S.step==="role"){app.innerHTML=roleView();return}
   const hl=S.tour!=null?TOUR[S.tour][0]:null,top=S.nav[S.nav.length-1];
-  app.innerHTML=tabView()+'<nav class="tb">'+TABS.map(t=>'<button class="'+(S.tab===t[0]?"on ":"")+(hl===t[0]?"hl":"")+'" data-a="tab" data-t="'+t[0]+'">'+ic(t[0])+t[1]+'</button>').join("")+'</nav>'+(S.chatsv?chatsView():"")+(S.ulist?ulistView():"")+(top&&top[0]==="s"?detail():"")+(top&&top[0]==="u"?userView():"")+(top&&top[0]==="r"?reqsView():"")+(top&&top[0]==="m"?myreqsView():"")+(top&&top[0]==="l"?blView():"")+(top&&top[0]==="a"?anView():"")+(top&&top[0]==="p"?rptView():"")+(top&&top[0]==="v"?pinvView():"")+(top&&top[0]==="y"?myPayView():"")+(top&&top[0]==="z"?padView():"")+(S.gc?gcView():"")+(S.gc&&S.ginfo?ginfoView():"")+(S.chat?chatView():"")+(S.priv?privView():"")+(S.sheet?sheet():"")+(S.tour!=null?tour():"")+(S.paywall?paywall():"")+(S.psheet?promoSheet():"")+(S.cf?confirmV():"")+(S.pd?pollForm():"")+(S.rp?rpView():"")+(S.pay?payView():"")+(S.party?party():"")+(S.zoom?zoomView():"");applyPM();
+  app.innerHTML=tabView()+'<nav class="tb">'+TABS.map(t=>'<button class="'+(S.tab===t[0]?"on ":"")+(hl===t[0]?"hl":"")+'" data-a="tab" data-t="'+t[0]+'">'+ic(t[0])+t[1]+'</button>').join("")+'</nav>'+(S.chatsv?chatsView():"")+(S.ulist?ulistView():"")+(top&&top[0]==="s"?detail():"")+(top&&top[0]==="u"?userView():"")+(top&&top[0]==="r"?reqsView():"")+(top&&top[0]==="m"?myreqsView():"")+(top&&top[0]==="l"?blView():"")+(top&&top[0]==="a"?anView():"")+(top&&top[0]==="p"?rptView():"")+(top&&top[0]==="v"?pinvView():"")+(top&&top[0]==="y"?myPayView():"")+(top&&top[0]==="z"?padView():"")+(S.gc?gcView():"")+(S.gc&&S.ginfo?ginfoView():"")+(S.chat?chatView():"")+(S.priv?privView():"")+(S.sheet?sheet():"")+(S.tour!=null?tour():"")+(S.paywall?paywall():"")+(S.psheet?promoSheet():"")+(S.cf?confirmV():"")+(S.pd?pollForm():"")+(S.rp?rpView():"")+(S.pay?payView():"")+(S.party?party():"")+(S.zoom?zoomView():"");app.classList.toggle("inchat",!!(S.gc||S.chat));applyPM();
   applyMedia();
 }
 function startsOwn(){return S.startups.filter(isMine).length}
