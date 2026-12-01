@@ -257,7 +257,43 @@ const COUNTRIES=[["KG","🇰🇬","Кыргызстан","+996"],["KZ","🇰🇿
 const G_SVG='<svg viewBox="0 0 48 48" width="22" height="22" aria-label="Google"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
 const A_SVG='<svg viewBox="0 0 24 24" width="22" height="22" fill="#fff" aria-label="Apple"><path d="M12.152 6.896c-.948 0-2.415-1.078-3.96-1.04-2.04.027-3.91 1.183-4.961 3.014-2.117 3.675-.546 9.103 1.519 12.09 1.013 1.454 2.208 3.09 3.792 3.039 1.52-.065 2.09-.987 3.935-.987 1.831 0 2.35.987 3.96.948 1.637-.026 2.676-1.48 3.676-2.948 1.156-1.688 1.636-3.325 1.662-3.415-.039-.013-3.182-1.221-3.22-4.857-.026-3.04 2.48-4.494 2.597-4.559-1.429-2.09-3.623-2.324-4.39-2.376-2-.156-3.675 1.09-4.61 1.09zM15.53 3.83c.843-1.012 1.4-2.427 1.245-3.83-1.207.052-2.662.805-3.532 1.818-.78.896-1.454 2.338-1.273 3.714 1.338.104 2.715-.688 3.559-1.701"/></svg>';
 const P_SVG='<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-label="Телефон"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>';
+const TG_SVG='<svg viewBox="0 0 24 24" width="22" height="22" aria-label="Telegram"><circle cx="12" cy="12" r="12" fill="#2AABEE"/><path fill="#fff" d="M5.4 11.8l11.6-4.5c.5-.2 1 .1.8.9l-2 9.3c-.1.6-.5.8-1 .5l-3-2.2-1.5 1.4c-.2.2-.3.3-.6.3l.2-3.1 5.6-5c.2-.2 0-.3-.4-.1l-6.9 4.3-3-.9c-.6-.2-.6-.6.2-.9z"/></svg>';
 let CFG={google:null},GIS=false,DEV="";
+/* Telegram Mini App: тот же сайт, открытый внутри Telegram. SDK грузится только там, обычный браузер его не качает */
+let TG=null;
+const IN_TG=(()=>{try{return /tgWebApp(Data|Platform)=/.test(location.hash)||!!sessionStorage.getItem("__telegram__initParams")||!!window.TelegramWebviewProxy}catch(e){return false}})();
+const TGREADY=new Promise(res=>{if(!IN_TG)return res();const s=document.createElement("script");s.src="https://telegram.org/js/telegram-web-app.js";s.onload=s.onerror=()=>res();document.head.appendChild(s);setTimeout(res,5000)}).then(()=>{const w=window.Telegram&&Telegram.WebApp;if(w&&w.initData&&!TG){TG=w;tgInit()}});
+function tgInit(){
+  document.documentElement.classList.add("intg");
+  try{TG.ready();TG.expand()}catch(e){}
+  try{if(TG.isVersionAtLeast&&TG.isVersionAtLeast("7.7"))TG.disableVerticalSwipes()}catch(e){}
+  try{TG.onEvent("themeChanged",()=>{if(!S.theme)render()})}catch(e){}
+  const u=TG.initDataUnsafe&&TG.initDataUnsafe.user;if(u&&window.KL&&KL.hint)KL.hint(u.language_code);
+  const sp=String((TG.initDataUnsafe&&TG.initDataUnsafe.start_param)||"");const mi=sp.match(/^i_([A-Za-z0-9_-]+)$/);if(mi)try{sessionStorage.setItem("kinv",mi[1])}catch(e){}
+  try{TG.BackButton.onClick(tgBack)}catch(e){}
+}
+/* Что сейчас закрывает «Назад»: верхнее окно (по z-index), иначе кнопка «‹ Назад» на экране */
+function tgBackTarget(){
+  let top=null,tz=-1;
+  app.querySelectorAll(".dim,.ov").forEach(el=>{const z=+getComputedStyle(el).zIndex||0;if(z>=tz){tz=z;top=el}});
+  if(top&&top.classList.contains("dim"))return top.dataset.a?top:top.querySelector('[data-a$="x"]');
+  const box=top||app;
+  return [...box.querySelectorAll("button")].find(b=>(top||!b.closest(".ov"))&&b.offsetParent!==null&&b.textContent.trim().startsWith("‹"))||null;
+}
+function tgBack(){const t=tgBackTarget();if(t)t.click()}
+function tgSync(){
+  if(!TG)return;
+  try{if(tgBackTarget())TG.BackButton.show();else TG.BackButton.hide()}catch(e){}
+  try{const bg=getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();if(bg&&TG.isVersionAtLeast("6.1")){TG.setHeaderColor(bg);TG.setBackgroundColor(bg)}}catch(e){}
+}
+async function tgLogin(){
+  if(!TG)return;
+  const r=await api("POST","auth/telegram",{initData:TG.initData,device:DEV});
+  if(r.ok&&r.d.token){await finishLogin(r.d,false);return}
+  if(r.ok&&r.d.ticket){S.auth={...S.auth,screen:"newacc",ticket:r.d.ticket,g:true,gname:r.d.name||"",contact:"",kind:"telegram",err:""};return}
+  if(r.d&&r.d.error==="banned")return;
+  toast(r.status===501?"Вход через Telegram пока не настроен":"Не удалось войти через Telegram")
+}
 try{DEV=localStorage.getItem("kurulush_dev")||"";if(!DEV){DEV=Array.from(crypto.getRandomValues(new Uint8Array(12))).map(x=>x.toString(16).padStart(2,"0")).join("");localStorage.setItem("kurulush_dev",DEV)}}catch(e){DEV=DEV||"nodev"}
 const setTok=t=>{TOK=t;try{localStorage.setItem("kurulush_tok",t)}catch(e){}};
 const $=s=>document.querySelector(s);
@@ -274,7 +310,7 @@ async function loadMsgs(){const r=await api("GET","chats/"+S.chat+"/messages");i
 async function loadAll(){const[a,b,c,q,pv,me2]=await Promise.all([api("GET","startups"),api("GET","joins"),api("GET","chats"),api("GET","requests"),api("GET","investments/pending"),api("GET","me")]);if(a.status===401){logoutLocal();return false}if(me2.ok){S.user=me2.d.user;S.admin=!!me2.d.admin;S.mystats={followers:me2.d.followers,following:me2.d.following}}if(a.ok)S.startups=a.d.startups;if(b.ok){S.joined=b.d.ids;S.pending=b.d.pending||[];S.rejected=b.d.rejected||[]}if(c.ok){S.chats=c.d.chats;S.groups=c.d.groups||[]}if(q.ok)S.reqs=q.d.requests;if(pv.ok)S.pinv=pv.d.pending;if(S.chat)await loadMsgs();return true}
 const fmtN=n=>Number(n).toLocaleString("ru-RU");
 const invTotals=x=>{const t={};(x.invs||[]).filter(e=>e.st!=="rejected").forEach(e=>{t[e.cur]=(t[e.cur]||0)+e.amount});return Object.keys(t).map(k=>fmtN(t[k])+" "+k).join(" · ")};
-const effDark=()=>S.theme==="dark";
+const effDark=()=>S.theme==="dark"||(!S.theme&&!!TG&&TG.colorScheme==="dark");
 const av=x=>{const p=isMine(x)?(S.user&&S.user.thumb):x.ph;return p?'<img class="pho" src="'+esc(p)+'" alt="">':'<span class="pho">'+ic("profile",14)+'</span>'};
 const card=x=>'<div class="card" role="button" tabindex="0" data-a="open" data-id="'+esc(x.id)+'"><b>'+esc(x.title)+(isPromo(x)?'<span class="ad">Реклама</span>':'')+(isMine(x)&&S.reqs.some(r=>r.sid===x.id)?'<span class="bd">Заявки: '+S.reqs.filter(r=>r.sid===x.id).length+'</span>':'')+'</b><p class="mut">'+esc(x.short)+'</p>'+((x.cat||x.city)?'<p class="mut" style="font-size:13px">'+[x.cat,x.city].filter(Boolean).map(esc).join(" · ")+'</p>':'')+(invTotals(x)?'<p style="font-size:13px;font-weight:600;color:var(--ac)">Привлечено: '+esc(invTotals(x))+'</p>':'')+'<p class="by" style="display:flex;align-items:center;gap:6px">'+av(x)+'<span class="un" data-a="user" data-id="'+esc(x.own)+'">'+esc(x.by)+'</span></p></div>';
 function toast(t){const d=document.createElement("div");d.className="tg";d.textContent=t;app.appendChild(d);setTimeout(()=>d.remove(),1800)}
@@ -288,8 +324,8 @@ function authView(){
   if(A.screen==="phone")return W('<h1 style="margin-bottom:6px">Номер телефона</h1><p class="mut" style="margin-bottom:16px">Выберите страну и введите номер</p><div style="display:flex;gap:8px"><button class="in cc" data-a="ccopen" style="margin:0 0 10px">'+cc[1]+' '+cc[3]+' ▾</button><input class="in" id="ph" inputmode="tel" placeholder="700 123 456" autocomplete="tel-national" style="margin:0 0 10px"></div>'+E+'<button class="btn" data-a="phonego">Продолжить</button><p class="mut" style="margin-top:10px;font-size:13px">Номер пока не подтверждается по SMS. Вход защищён паролем.</p>'+back);
   if(A.screen==="pass")return W('<h1 style="margin-bottom:6px">Вход</h1><p class="mut" style="margin-bottom:16px">'+esc(A.contact)+'</p><input class="in" id="pw" type="password" placeholder="Пароль" autocomplete="current-password">'+E+'<button class="btn" data-a="plogin">Войти</button>'+(A.kind==="email"?'<button class="lnk" data-a="sendcode">Войти по коду из письма</button>':"")+back);
   if(A.screen==="code")return W('<h1 style="margin-bottom:6px">Код из письма</h1><p class="mut" style="margin-bottom:16px">Мы отправили 6 цифр на '+esc(A.contact)+(A.purpose==="loginv"?". Вы входите с нового устройства.":"")+'</p><input class="in" id="cd" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code">'+E+'<button class="btn" data-a="codego">Подтвердить</button><button class="lnk" data-a="resend">Отправить код снова</button>'+back);
-  if(A.screen==="newacc")return W('<h1 style="margin-bottom:6px">Создайте аккаунт</h1><p class="mut" style="margin-bottom:16px">'+esc(A.contact||"Google")+'</p><input class="in" id="nm" maxlength="40" placeholder="Ваше имя (оно должно быть уникальным)" value="'+esc(A.gname||"")+'" autocomplete="nickname">'+(A.g?"":'<input class="in" id="pw" type="password" placeholder="Придумайте пароль (от 6 символов)" autocomplete="new-password">')+E+'<button class="btn" data-a="regnext">Продолжить</button>'+back);
-  return '<div class="ct" style="display:flex;flex-direction:column;padding:16px 20px 24px">'+(window.KL?KL.sw():'')+'<div style="margin-top:6vh"><div class="ic">KU</div><h1 style="text-align:center">Kurulush</h1><p class="mut" style="text-align:center;margin:8px 0 20px">Идеи находят команду и деньги</p></div><div><input class="in" id="ct" type="email" placeholder="Электронная почта" autocomplete="email" value="'+esc(A.contact||"")+'">'+E+'<button class="btn" data-a="estart">Продолжить</button></div><div class="alt" style="margin-top:auto;padding-top:28px;display:flex;flex-direction:column;gap:12px"><p class="or"><span>или</span></p><div id="gslot"><button class="btn w sb" data-a="google">'+G_SVG+'<span>Продолжить с Google</span><i></i></button></div><button class="btn w sb" data-a="ph">'+P_SVG+'<span>По номеру телефона</span><i></i></button></div></div>';
+  if(A.screen==="newacc")return W('<h1 style="margin-bottom:6px">Создайте аккаунт</h1><p class="mut" style="margin-bottom:16px">'+esc(A.contact||(A.kind==="telegram"?"Telegram":"Google"))+'</p><input class="in" id="nm" maxlength="40" placeholder="Ваше имя (оно должно быть уникальным)" value="'+esc(A.gname||"")+'" autocomplete="nickname">'+(A.g?"":'<input class="in" id="pw" type="password" placeholder="Придумайте пароль (от 6 символов)" autocomplete="new-password">')+E+'<button class="btn" data-a="regnext">Продолжить</button>'+back);
+  return '<div class="ct" style="display:flex;flex-direction:column;padding:16px 20px 24px">'+(window.KL?KL.sw():'')+'<div style="margin-top:6vh"><div class="ic">KU</div><h1 style="text-align:center">Kurulush</h1><p class="mut" style="text-align:center;margin:8px 0 20px">Идеи находят команду и деньги</p></div><div><input class="in" id="ct" type="email" placeholder="Электронная почта" autocomplete="email" value="'+esc(A.contact||"")+'">'+E+'<button class="btn" data-a="estart">Продолжить</button></div><div class="alt" style="margin-top:auto;padding-top:28px;display:flex;flex-direction:column;gap:12px"><p class="or"><span>или</span></p>'+(TG?'<button class="btn w sb" data-a="tglogin">'+TG_SVG+'<span>Продолжить через Telegram</span><i></i></button>':'<div id="gslot"><button class="btn w sb" data-a="google">'+G_SVG+'<span>Продолжить с Google</span><i></i></button></div>')+'<button class="btn w sb" data-a="ph">'+P_SVG+'<span>По номеру телефона</span><i></i></button></div></div>';
 }
 function mountGoogle(){
   const slot=$("#gslot");if(!slot||!CFG.google)return;
@@ -522,7 +558,7 @@ function chatView(){
   return '<div class="ov" style="z-index:27"><button class="bk" data-a="chatx">‹ Назад</button><div class="hd" style="padding-top:0"><h2 style="margin:0">'+esc(ix?ix.title:(x?x.title:(S.dmName||"Чат")))+'</h2><p class="mut">'+esc(ix?ix.with:(x?x.by:(S.dmName?"Личные сообщения":"")))+'</p></div><div class="ct" id="msgs" style="display:flex;flex-direction:column;gap:6px">'+msgsHtml()+'</div><div class="cmp"><input class="in" id="cm" maxlength="500" placeholder="Сообщение" style="margin:0"><button class="btn" data-a="send" style="width:auto;padding:12px 18px">Отправить</button></div></div>';
 }
 function privView(){
-  return '<div class="ov"><button class="bk" data-a="privx">‹ Назад</button><div class="hd" style="padding-top:0"><h1 style="font-size:26px">Конфиденциальность и безопасность</h1></div><div class="ct"><div class="card" style="cursor:default"><b>✓ Ваш аккаунт защищён</b><p class="mut" style="margin-top:6px">Вход: '+esc(S.user.contact||"")+'</p><p class="mut">Данные хранятся на сервере Kurulush.</p></div><div class="pad" style="margin-top:14px"><button class="btn w" data-a="bl" style="border:1px solid var(--ln)">Черный список</button></div><div class="pad" style="margin-top:20px"><p class="mut" style="margin-bottom:10px">Удаление нельзя отменить: будут удалены профиль, ваши стартапы, участие в чужих стартапах и чаты.</p><button class="btn rd" data-a="delprof">Удалить профиль</button></div></div></div>';
+  return '<div class="ov"><button class="bk" data-a="privx">‹ Назад</button><div class="hd" style="padding-top:0"><h1 style="font-size:26px">Конфиденциальность и безопасность</h1></div><div class="ct"><div class="card" style="cursor:default"><b>✓ Ваш аккаунт защищён</b><p class="mut" style="margin-top:6px">Вход: '+esc(/^tg:/.test(S.user.contact||"")?"Telegram":(S.user.contact||""))+'</p><p class="mut">Данные хранятся на сервере Kurulush.</p></div><div class="pad" style="margin-top:14px"><button class="btn w" data-a="bl" style="border:1px solid var(--ln)">Черный список</button></div><div class="pad" style="margin-top:20px"><p class="mut" style="margin-bottom:10px">Удаление нельзя отменить: будут удалены профиль, ваши стартапы, участие в чужих стартапах и чаты.</p><button class="btn rd" data-a="delprof">Удалить профиль</button></div></div></div>';
 }
 function sheet(){
   const u=S.user;let b="";
@@ -581,6 +617,7 @@ function render(){
   render0();
   SLAST=[...app.querySelectorAll(SCR)].map(e=>[e,scrKey(e)]);
   for(const [el,k] of SLAST){const v=SKEEP.get(k);if(v)el.scrollTop=v}
+  if(TG)tgSync();
 }
 function render0(){
   document.documentElement.dataset.theme=effDark()?"dark":"light";
@@ -602,6 +639,7 @@ async function act(a,d){
   const reset=()=>{S.nav=[];S.sheet=null;S.chat=null;S.chatsv=false;S.priv=false;S.cf=null;S.bf=null;S.paywall=false;S.party=null;S.psheet=null};
   if(a==="chip"){const c=d.c,i=draftLook.indexOf(c);i<0?draftLook.push(c):draftLook.splice(i,1);const el=document.querySelector('[data-c="'+c+'"]');if(el)el.classList.toggle("on");if(c==="Другое"){const lo=$("#lo");if(lo)lo.style.display=draftLook.includes(c)?"block":"none"}return}
   else if(a==="apple"){toast("Вход через Apple появится позже");return}
+  else if(a==="tglogin"){await tgLogin()}
   else if(a==="google"){toast(CFG.google?"Google загружается, попробуйте ещё раз":"Вход через Google пока не настроен");return}
   else if(a==="ph"){S.auth.screen="phone"}
   else if(a==="aback"){S.auth.screen="start";S.auth.ticket=null;S.auth.pw=""}
@@ -816,11 +854,13 @@ setInterval(async()=>{
 },8000);
 (async()=>{
   const cr=await api("GET","config");if(cr.ok&&cr.d)CFG=cr.d;
+  await TGREADY;
+  if(!TOK&&TG){render();await tgLogin();if(S.step==="boot")S.step="auth";render();return}
   if(!TOK){S.step="auth";render();return}
   render();
   const r=await api("GET","me");
   if(r.ok){S.user=r.d.user;S.mystats={followers:r.d.followers,following:r.d.following};S.admin=!!r.d.admin;await loadAll();S.step=TOK?"main":"auth";viewPromos();await handleInvite()}
-  else{if(r.status===401){TOK="";try{localStorage.removeItem("kurulush_tok")}catch(e){}}S.step="auth";if(r.status===0)S.auth.err="Нет связи с сервером"}
+  else{if(r.status===401){TOK="";try{localStorage.removeItem("kurulush_tok")}catch(e){}}S.step="auth";if(r.status===0)S.auth.err="Нет связи с сервером";if(TG&&!TOK&&!S.ban)await tgLogin()}
   render();
 })();
 </script>

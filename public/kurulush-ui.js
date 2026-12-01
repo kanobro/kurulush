@@ -469,6 +469,10 @@
     "Не удалось отправить жалобу": ["Couldn't send the report", "Даттануу жөнөтүлгөн жок"],
     "Жалоб нет": ["No reports", "Даттануулар жок"],
     // администратор платформы: удаление чужих стартапов и блокировка аккаунтов
+    // Telegram Mini App
+    "Продолжить через Telegram": ["Continue with Telegram", "Telegram аркылуу улантуу"],
+    "Вход через Telegram пока не настроен": ["Telegram sign-in isn't set up yet", "Telegram аркылуу кирүү азырынча жөндөлө элек"],
+    "Не удалось войти через Telegram": ["Couldn't sign in with Telegram", "Telegram аркылуу кирүү мүмкүн болгон жок"],
     "Администратор платформы": ["Platform admin", "Платформанын администратору"],
     "Заблокировать аккаунт": ["Ban account", "Аккаунтту бөгөттөө"],
     "Аккаунт заблокирован": ["Account banned", "Аккаунт бөгөттөлдү"],
@@ -723,7 +727,9 @@
         return '<button class="row" data-lang="' + x[0] + '" aria-pressed="' + on + '"><span lang="' + x[0] + '" data-nt="1">' + x[1] + '</span><span class="lck" aria-hidden="true">' + (on ? "✓" : "") + '</span></button>';
       }).join("") + '</div>';
     },
-    tr: function (s) { return tr(s) }
+    tr: function (s) { return tr(s) },
+    // язык по умолчанию извне (например, язык Telegram), только если пользователь сам ещё не выбирал
+    hint: function (l) { var s = ""; try { s = localStorage.getItem(LK) || "" } catch (e) {} if (!s) setLang(String(l || "").slice(0, 2).toLowerCase()) }
   };
 
   // выбор языка: срабатывает раньше обработчика приложения (capture)
