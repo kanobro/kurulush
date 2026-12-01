@@ -18,6 +18,10 @@ const REPORTS = {
   "Другое": [],
 };
 const isPlat = (u) => String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => ckey(x.trim())).filter(Boolean).includes(ckey(u.contact));
+// Блокировка аккаунта администратором платформы: until = 0 — навсегда, иначе время окончания (мс)
+const BAN_DAYS = [1, 3, 7, 30, 0];
+const banInfo = (u) => (u && u.ban && (u.ban.until === 0 || u.ban.until > Date.now()) ? { until: u.ban.until, reason: u.ban.reason || "" } : null);
+const banErr = (bi) => new Response(JSON.stringify({ error: "banned", until: bi.until, reason: bi.reason }), { status: 403, headers: { "content-type": "application/json" } });
 const pollView = (pl, uid) => {
   const votes = pl.votes || {};
   const opts = pl.opts.map((t, i) => { const vs = Object.values(votes).filter((v) => v.s.includes(i)); return { t, n: vs.length, names: pl.anon ? undefined : vs.map((v) => v.n).slice(0, 20) }; });
@@ -117,7 +121,7 @@ async function route(req) {
     if (!safeEq(rec.h, sha(String(code || "").trim()))) { rec.tries++; await K.setJSON("c:" + email, rec); return false; }
     rec.exp = 0; await K.setJSON("c:" + email, rec); return true;
   };
-  const issue = async (u, dev) => { trust(u, dev); await U.setJSON(u.id, u); return json({ token: sign(u.id), user: pub(u) }); };
+  const issue = async (u, dev) => { const bi = !isPlat(u) && banInfo(u); if (bi) return banErr(bi); trust(u, dev); await U.setJSON(u.id, u); return json({ token: sign(u.id), user: pub(u) }); };
   const byContact = async (c) => { const id = await X.get(ckey(c)); return id ? await U.get(id, { type: "json" }) : null; };
   const codeErr = (r) => r === "wait" ? err("wait", 429) : r === "mail_unavailable" ? err("mail_unavailable", 501) : err("mail_failed", 502);
 
@@ -191,6 +195,7 @@ async function route(req) {
   const uid = verify((req.headers.get("authorization") || "").replace(/^Bearer /, ""));
   const me = uid && (await U.get(uid, { type: "json" }));
   if (!me) return err("auth", 401);
+  { const bi = !isPlat(me) && banInfo(me); if (bi) return banErr(bi); }
 
   if (p[0] === "me") {
     if (m === "GET") return json({ admin: isPlat(me), user: pub(me), followers: (await list(F, "f:" + me.id + ":")).length, following: (await list(F, "g:" + me.id + ":")).length });
@@ -373,7 +378,7 @@ async function route(req) {
   if (p[0] === "reports" && m === "GET") {
     if (!isPlat(me)) return err("forbidden", 403);
     const rows = (await list(RP, "r:")).map((x) => x.v).sort((a, b) => b.ts - a.ts).slice(0, 100), out = [];
-    for (const r of rows) { const [a1, t1] = await Promise.all([U.get(r.by, { type: "json" }), U.get(r.target, { type: "json" })]); out.push({ ...r, by: a1 ? lite(a1) : { name: "удалён" }, target: t1 ? lite(t1) : { name: "удалён" } }); }
+    for (const r of rows) { const [a1, t1] = await Promise.all([U.get(r.by, { type: "json" }), U.get(r.target, { type: "json" })]); out.push({ ...r, by: a1 ? lite(a1) : { name: "удалён" }, target: t1 ? { ...lite(t1), ban: banInfo(t1), plat: isPlat(t1) } : { name: "удалён" } }); }
     return json({ reports: out });
   }
   if (p[0] === "invites" && p[1] && p[2] === "accept" && m === "POST") {
@@ -421,6 +426,16 @@ async function route(req) {
       await RP.setJSON("r:" + String(Date.now()).padStart(13, "0") + ":" + rid(), { by: me.id, target: t.id, cat, sub: sub1, comment: clip(b.comment, 500), ts: Date.now() });
       return json({ ok: true });
     }
+    if (p[2] === "ban" && (m === "POST" || m === "DELETE")) {
+      if (!isPlat(me)) return err("forbidden", 403);
+      if (t.id === me.id || isPlat(t)) return err("own");
+      if (m === "DELETE") { delete t.ban; await U.setJSON(t.id, t); return json({ ok: true }); }
+      const days = Number(b.days);
+      if (!BAN_DAYS.includes(days)) return err("days");
+      t.ban = { until: days ? Date.now() + days * DAY : 0, reason: clip(b.reason, 200), by: me.id, at: Date.now() };
+      await U.setJSON(t.id, t);
+      return json({ ok: true, ban: banInfo(t) });
+    }
     if (p[2] === "block" && (m === "POST" || m === "DELETE")) {
       if (t.id === me.id) return err("own");
       if (m === "DELETE") { await BL.delete("b:" + me.id + ":" + t.id); return json({ ok: true }); }
@@ -444,7 +459,7 @@ async function route(req) {
     }
     if (!p[2] && m === "GET") {
       const mem0 = await memberSet(); const projects = (await list(S, "")).map((x) => viewS(x.v, mem0)).filter((x) => x.own === t.id).sort((a, b) => b.ts - a.ts);
-      return json({ user: pubUser(t), projects, followers: (await list(F, "f:" + t.id + ":")).length, following: (await list(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)) });
+      return json({ user: pubUser(t), projects, followers: (await list(F, "f:" + t.id + ":")).length, following: (await list(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), plat: isPlat(t) } : {}) });
     }
   }
 
@@ -465,7 +480,7 @@ async function route(req) {
     }
     const sid = p[1], s = await S.get(sid, { type: "json" });
     if (!s) return err("notfound", 404);
-    if (!p[2] && m === "DELETE") { if (s.own !== me.id) return err("forbidden", 403); await delStartup(sid); return json({ ok: true }); }
+    if (!p[2] && m === "DELETE") { if (s.own !== me.id && !isPlat(me)) return err("forbidden", 403); await delStartup(sid); return json({ ok: true }); }
     if (!p[2] && m === "PUT") {
       if (s.own !== me.id) return err("forbidden", 403);
       if (b.links !== undefined) s.links = (Array.isArray(b.links) ? b.links : []).slice(0, 3).map(cleanUrl).filter(Boolean);
