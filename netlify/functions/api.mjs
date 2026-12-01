@@ -33,7 +33,20 @@ const st = (n) => (globalThis.__store ? globalThis.__store(n) : getStore({ name:
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json" } });
 const err = (e, s = 400) => json({ error: e }, s);
 const rid = () => crypto.randomBytes(8).toString("hex");
-const ckey = (c) => (String(c).includes("@") ? String(c).trim().toLowerCase() : String(c).replace(/\D/g, ""));
+const ckey = (c) => (String(c).startsWith("tg:") ? "tg:" + String(c).slice(3).replace(/\D/g, "") : String(c).includes("@") ? String(c).trim().toLowerCase() : String(c).replace(/\D/g, ""));
+// Telegram Mini App: проверка подписи initData ботом (TELEGRAM_BOT_TOKEN), см. core.telegram.org/bots/webapps
+function tgVerify(initData) {
+  const tok = process.env.TELEGRAM_BOT_TOKEN; if (!tok) return "unavailable";
+  let q; try { q = new URLSearchParams(String(initData || "")); } catch { return null; }
+  const h = String(q.get("hash") || ""); if (!/^[0-9a-f]{64}$/.test(h)) return null;
+  const secretKey = crypto.createHmac("sha256", "WebAppData").update(tok).digest();
+  const check = (skip) => { const s = [...q.entries()].filter(([k]) => !skip.includes(k)).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([k, v]) => k + "=" + v).join("\n"); return crypto.createHmac("sha256", secretKey).update(s).digest("hex"); };
+  if (!safeEq(check(["hash"]), h) && !safeEq(check(["hash", "signature"]), h)) return null;
+  const at = Number(q.get("auth_date") || 0); if (!at || Date.now() / 1000 - at > 86400) return null;
+  let u; try { u = JSON.parse(q.get("user") || "null"); } catch { return null; }
+  if (!u || !Number.isSafeInteger(u.id)) return null;
+  return { id: u.id, name: [u.first_name, u.last_name].filter(Boolean).join(" ").trim() || u.username || "", start: String(q.get("start_param") || "") };
+}
 const validContact = (c) => (String(c).includes("@") ? /^\S+@\S+\.\S+$/.test(c) : String(c).replace(/\D/g, "").length >= 7);
 const hash = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString("hex");
 const secret = () => process.env.SESSION_SECRET || "";
@@ -153,11 +166,19 @@ async function route(req) {
     if (u) return issue(u, b.device);
     return json({ ticket: signObj({ k: "t", c: g.email, g: 1 }, 30 * 60000), name: g.name });
   }
+  if (p[0] === "auth" && p[1] === "telegram" && m === "POST") {
+    const g = tgVerify(b.initData);
+    if (g === "unavailable") return err("tg_unavailable", 501);
+    if (!g) return err("telegram", 401);
+    const u = await byContact("tg:" + g.id);
+    if (u) return issue(u, b.device);
+    return json({ ticket: signObj({ k: "t", c: "tg:" + g.id, g: 1 }, 30 * 60000), name: g.name });
+  }
   if (p[0] === "register" && m === "POST") {
     const name = clip(b.name, 40), role = clip(b.role, 30) || "Другое";
     let contact, viaGoogle = false;
     if (b.ticket) { const t = verifyObj(b.ticket); if (!t || t.k !== "t") return err("ticket", 401); contact = t.c; viaGoogle = !!t.g; }
-    else { contact = clip(b.contact, 80); if (isMail(contact) || !validContact(contact)) return err("contact"); }
+    else { contact = clip(b.contact, 80); if (isMail(contact) || /^\s*tg:/i.test(contact) || !validContact(contact)) return err("contact"); }
     if (!name) return err("name");
     if (!viaGoogle && String(b.password || "").length < 6) return err("password");
     const k = ckey(contact);
