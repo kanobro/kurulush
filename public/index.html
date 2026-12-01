@@ -145,6 +145,11 @@ button,[role="button"],.chip,.row,.card{-webkit-tap-highlight-color:transparent;
 .btn{transition:filter .15s,transform .1s}
 .btn:active:not([disabled]){transform:scale(.985)}
 .lck{color:var(--ac);font-weight:700}
+/* кнопка Google: без белой подложки, по центру, высота как у остальных */
+#gslot{color-scheme:light;display:flex;justify-content:center;min-height:44px}
+#gslot iframe{color-scheme:light}
+.or{display:flex;align-items:center;gap:12px;color:var(--mut);font-size:13px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--ln)}
 /* переключатель языка на экране входа */
 .lsw{display:flex;align-self:flex-end;gap:2px;padding:3px;border-radius:12px;background:var(--ln)}
 .lsw button{min-width:44px;min-height:32px;padding:4px 10px;border:0;border-radius:9px;background:none;color:var(--mut);font-size:13px;font-weight:600;letter-spacing:.02em;cursor:pointer}
@@ -178,6 +183,9 @@ button,[role="button"],.chip,.row,.card{-webkit-tap-highlight-color:transparent;
   .sh{max-width:480px;max-height:calc(100vh - 48px);overflow:auto;border-radius:24px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
   .tg{position:fixed;bottom:110px}
   #app:not(:has(> .tb)) > .ct,#app:not(:has(> .tb)) > .hd,#app:not(:has(> .tb)) > .pad{width:100%;max-width:440px;margin-left:auto;margin-right:auto}
+  #app:not(:has(> .tb)) > .ct{justify-content:center}
+  #app:not(:has(> .tb)) > .ct > .lsw{position:absolute;top:16px;right:20px}
+  .alt{margin-top:20px!important;padding-top:0!important}
 }
 /* ===== Компьютер: 1024px+ — боковое меню вместо нижнего ===== */
 @media (min-width:1024px){
@@ -276,11 +284,11 @@ function authView(){
   if(A.screen==="pass")return W('<h1 style="margin-bottom:6px">Вход</h1><p class="mut" style="margin-bottom:16px">'+esc(A.contact)+'</p><input class="in" id="pw" type="password" placeholder="Пароль" autocomplete="current-password">'+E+'<button class="btn" data-a="plogin">Войти</button>'+(A.kind==="email"?'<button class="lnk" data-a="sendcode">Войти по коду из письма</button>':"")+back);
   if(A.screen==="code")return W('<h1 style="margin-bottom:6px">Код из письма</h1><p class="mut" style="margin-bottom:16px">Мы отправили 6 цифр на '+esc(A.contact)+(A.purpose==="loginv"?". Вы входите с нового устройства.":"")+'</p><input class="in" id="cd" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code">'+E+'<button class="btn" data-a="codego">Подтвердить</button><button class="lnk" data-a="resend">Отправить код снова</button>'+back);
   if(A.screen==="newacc")return W('<h1 style="margin-bottom:6px">Создайте аккаунт</h1><p class="mut" style="margin-bottom:16px">'+esc(A.contact||"Google")+'</p><input class="in" id="nm" maxlength="40" placeholder="Ваше имя (оно должно быть уникальным)" value="'+esc(A.gname||"")+'" autocomplete="nickname">'+(A.g?"":'<input class="in" id="pw" type="password" placeholder="Придумайте пароль (от 6 символов)" autocomplete="new-password">')+E+'<button class="btn" data-a="regnext">Продолжить</button>'+back);
-  return '<div class="ct" style="display:flex;flex-direction:column;padding:16px 20px 24px">'+(window.KL?KL.sw():'')+'<div style="margin-top:6vh"><div class="ic">KU</div><h1 style="text-align:center">Kurulush</h1><p class="mut" style="text-align:center;margin:8px 0 20px">Идеи находят команду и деньги</p></div><div><input class="in" id="ct" type="email" placeholder="Электронная почта" autocomplete="email" value="'+esc(A.contact||"")+'">'+E+'<button class="btn" data-a="estart">Продолжить</button></div><div style="margin-top:auto;padding-top:28px;display:flex;flex-direction:column;gap:12px"><div id="gslot"><button class="btn w sb" data-a="google">'+G_SVG+'<span>Продолжить с Google</span><i></i></button></div><button class="btn w sb" data-a="ph">'+P_SVG+'<span>По номеру телефона</span><i></i></button></div></div>';
+  return '<div class="ct" style="display:flex;flex-direction:column;padding:16px 20px 24px">'+(window.KL?KL.sw():'')+'<div style="margin-top:6vh"><div class="ic">KU</div><h1 style="text-align:center">Kurulush</h1><p class="mut" style="text-align:center;margin:8px 0 20px">Идеи находят команду и деньги</p></div><div><input class="in" id="ct" type="email" placeholder="Электронная почта" autocomplete="email" value="'+esc(A.contact||"")+'">'+E+'<button class="btn" data-a="estart">Продолжить</button></div><div class="alt" style="margin-top:auto;padding-top:28px;display:flex;flex-direction:column;gap:12px"><p class="or"><span>или</span></p><div id="gslot"><button class="btn w sb" data-a="google">'+G_SVG+'<span>Продолжить с Google</span><i></i></button></div><button class="btn w sb" data-a="ph">'+P_SVG+'<span>По номеру телефона</span><i></i></button></div></div>';
 }
 function mountGoogle(){
   const slot=$("#gslot");if(!slot||!CFG.google)return;
-  const go=()=>{try{google.accounts.id.initialize({client_id:CFG.google,callback:onGoogle});slot.innerHTML="";google.accounts.id.renderButton(slot,{type:"standard",theme:"outline",size:"large",text:"continue_with",shape:"pill",logo_alignment:"left",width:Math.min(340,slot.clientWidth||340)})}catch(e){}};
+  const go=()=>{try{google.accounts.id.initialize({client_id:CFG.google,callback:onGoogle});slot.innerHTML="";google.accounts.id.renderButton(slot,{type:"standard",theme:"outline",size:"large",text:"continue_with",shape:"pill",logo_alignment:"center",locale:window.KL?KL.lang():"ru",width:Math.min(400,slot.clientWidth||340)})}catch(e){}};
   if(window.google&&google.accounts)return go();
   if(!GIS){GIS=true;const sc=document.createElement("script");sc.src="https://accounts.google.com/gsi/client";sc.async=true;sc.onload=()=>{GIS=false;go()};sc.onerror=()=>{GIS=false};document.head.appendChild(sc)}
 }

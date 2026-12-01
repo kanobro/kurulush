@@ -42,6 +42,7 @@
     "Электронная почта": ["Email", "Электрондук почта"],
     "Продолжить": ["Continue", "Улантуу"],
     "Продолжить с Google": ["Continue with Google", "Google аркылуу улантуу"],
+    "или": ["or", "же"],
     "По номеру телефона": ["Use phone number", "Телефон номери аркылуу"],
     "Номер телефона": ["Phone number", "Телефон номери"],
     "Выберите страну и введите номер": ["Choose a country and enter your number", "Өлкөнү тандап, номерди киргизиңиз"],
@@ -613,7 +614,7 @@
   // ---------- проход по DOM ----------
   var ORIG = new WeakMap(); // узел → {ru, out}
   var ATTRS = ["placeholder", "aria-label", "title", "alt"];
-  var SKIP = ".gm p,.gm .gq,.msg,.rbar,.pinbar,.lk[href],[data-nt]";
+  var SKIP = ".gm p,.gm .gq,.msg,.rbar,.pinbar,.lk[href],[data-nt],#gslot iframe";
 
   function skip(el) { return el && el.closest && el.closest(SKIP) }
 
@@ -675,6 +676,8 @@
     if (l === LANG || !/^(ru|en|ky)$/.test(l)) return;
     LANG = l; try { localStorage.setItem(LK, l) } catch (e) {}
     busy = true; applyLang(); mo.takeRecords(); busy = false;
+    // кнопку Google рисует сам Google — перерисовываем на новом языке
+    if (typeof mountGoogle === "function" && document.getElementById("gslot")) { try { mountGoogle() } catch (e) {} }
   }
 
   // ---------- то, что вызывает index.html ----------
