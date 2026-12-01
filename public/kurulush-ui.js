@@ -573,7 +573,7 @@
       if (ch) return r.join(" · ");
     }
     // хвостовые ! ? и т.п.
-    var m = t.match(/^(.*?)([!?…]+)$/);
+    var m = t.match(/^([\s\S]*?)([!?…]+)$/);
     if (m && D[m[1]]) return D[m[1]][LI()] + m[2];
     // шаблоны с «названием» и числами
     if (/«[^»]*»|\d/.test(t)) {
@@ -590,7 +590,7 @@
         var body = rest.slice(lead.length), tail = "";
         var sx = ". Вы входите с нового устройства.";
         if (body.slice(-sx.length) === sx) { tail = D[sx][LI()]; body = body.slice(0, -sx.length) }
-        var bm = body.match(/^(.*?)([!.]?)$/), bt = D[bm[1]] ? D[bm[1]][LI()] + bm[2] : money(body);
+        var bm = body.match(/^([\s\S]*?)([!.]?)$/), bt = bm && D[bm[1]] ? D[bm[1]][LI()] + bm[2] : money(body);
         return D[p][LI()] + (lead || " ") + bt + tail;
       }
     }
@@ -621,7 +621,7 @@
   function doText(n) {
     var cur = n.nodeValue, o = ORIG.get(n);
     var src = o && o.out === cur ? o.ru : cur;
-    var out = tr(src);
+    var out = src; try { out = tr(src) } catch (e) {}
     if (out !== cur) n.nodeValue = out;
     ORIG.set(n, { ru: src, out: out });
     var pe = n.parentElement;
@@ -632,7 +632,7 @@
     for (var i = 0; i < ATTRS.length; i++) {
       var a = ATTRS[i]; if (!el.hasAttribute(a)) continue;
       var cur = el.getAttribute(a), o = store[a];
-      var src = o && o.out === cur ? o.ru : cur, out = tr(src);
+      var src = o && o.out === cur ? o.ru : cur, out = src; try { out = tr(src) } catch (e) {}
       store[a] = { ru: src, out: out };
       if (out !== cur) el.setAttribute(a, out);
     }

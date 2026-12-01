@@ -160,6 +160,9 @@ button,[role="button"],.chip,.row,.card{-webkit-tap-highlight-color:transparent;
   .btn:hover:not([disabled]){filter:brightness(1.06)}
   .tb button:not(.on):hover{color:var(--tx)}
 }
+/* окна поверх экрана: низ не прячется под нижним меню */
+.ov .ct{padding-bottom:calc(100px + env(safe-area-inset-bottom,0px))}
+.inchat .ov .ct{padding-bottom:16px}
 /* ===== Планшет: 768px+ ===== */
 @media (min-width:768px){
   #app{max-width:none;border:0}
@@ -180,6 +183,7 @@ button,[role="button"],.chip,.row,.card{-webkit-tap-highlight-color:transparent;
   .ov > .ct,.ov > .hd,.ov > .cmp,.ov > .pinbar,.ov > .rbar,.ov > #gml{width:100%;max-width:720px;margin-left:auto;margin-right:auto}
   .ov > .rbar,.ov > .pinbar{width:calc(100% - 32px)}
   .dim{position:fixed;align-items:center;justify-content:center;padding:24px}
+  .dim[data-a="closesheet"]{z-index:35}
   .sh{max-width:480px;max-height:calc(100vh - 48px);overflow:auto;border-radius:24px;padding:24px;box-shadow:0 20px 60px rgba(0,0,0,.25)}
   .tg{position:fixed;bottom:110px}
   #app:not(:has(> .tb)) > .ct,#app:not(:has(> .tb)) > .hd,#app:not(:has(> .tb)) > .pad{width:100%;max-width:440px;margin-left:auto;margin-right:auto}
@@ -198,6 +202,7 @@ button,[role="button"],.chip,.row,.card{-webkit-tap-highlight-color:transparent;
   .tb button:nth-child(3){order:-1;background:var(--ac);color:#fff;margin-bottom:8px}
   .tb button:nth-child(3).on{box-shadow:0 0 0 3px var(--acs)}
   .ov{left:272px}
+  .ov .ct{padding-bottom:32px}
   .hd{padding-top:24px}
   #app > .ct:has(> .card[data-a="open"]){grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
   .tg{left:calc(50% + 136px)}
@@ -555,7 +560,16 @@ function confirmV(){
   const c=S.cf;
   return '<div class="dim" style="z-index:45;align-items:center;padding:20px"><div class="sh" data-stop="1" style="border-radius:22px;padding:20px"><h2>'+esc(c.h)+'</h2><p style="margin-bottom:16px">'+c.p+'</p><button class="btn rd" data-a="'+c.a+'" data-id="'+esc(c.id||"")+'" style="margin-bottom:10px">'+esc(c.b)+'</button><button class="btn w" data-a="cfx">Отмена</button></div></div>';
 }
+/* Перерисовка сохраняет прокрутку: каждый прокручиваемый блок запоминается по месту в разметке и по экрану, на котором он стоит */
+const SCR=".ct,.sh,.sh [style*='overflow:auto'],.grp[style*='overflow:auto']",SKEEP=new Map();let SLAST=[];
+function scrKey(e){let p="",n=e;while(n&&n!==app){let i=0,s=n;while((s=s.previousElementSibling))i++;p=i+"."+p;n=n.parentElement}const t=S.nav[S.nav.length-1];return p+"|"+(e.closest(".dim")?"d:"+S.sheet+S.psheet+S.paywall+S.tour:e.closest(".ov")?"o:"+JSON.stringify(t||"")+S.gc+S.ginfo+S.chat+S.chatsv+(S.ulist?S.ulist.title:"")+S.priv:"t:"+S.step+S.tab+S.myTab+S.edit+S.auth.screen)}
 function render(){
+  for(const [el,k] of SLAST)if(el.isConnected)SKEEP.set(k,el.scrollTop);
+  render0();
+  SLAST=[...app.querySelectorAll(SCR)].map(e=>[e,scrKey(e)]);
+  for(const [el,k] of SLAST){const v=SKEEP.get(k);if(v)el.scrollTop=v}
+}
+function render0(){
   document.documentElement.dataset.theme=effDark()?"dark":"light";
   save();
   if(S.step==="boot"){app.innerHTML=bootView();return}
@@ -776,6 +790,7 @@ setInterval(async()=>{
   const a=document.activeElement;
   if(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)){const m=$("#msgs");if(m&&S.chat)m.innerHTML=msgsHtml();return}
   if(S.tab==="create"||S.edit)return;
+  {const tp=S.nav[S.nav.length-1];if(S.sheet||S.pay||S.rp||S.pd||S.cf||S.psheet||(tp&&tp[0]==="z"))return}
   render();
 },8000);
 (async()=>{
