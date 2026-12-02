@@ -304,6 +304,8 @@ const all=()=>S.startups;
 const isMine=x=>!!S.user&&x.own===S.user.id;
 const find=id=>all().find(x=>x.id===id);
 const members=x=>x.members||0;
+/* Непрочитанные сообщения: личные чаты (кроме открытого сейчас) + групповые чаты проектов */
+const unreadAll=()=>S.chats.reduce((n,c)=>n+(c.cid!==S.chat&&c.unread||0),0)+S.groups.reduce((n,g)=>n+(g.sid!==S.gc&&g.unread||0),0);
 async function api(m,p,b){try{const r=await fetch("/api/"+p,{method:m,headers:{"content-type":"application/json",...(TOK?{authorization:"Bearer "+TOK}:{})},body:b?JSON.stringify(b):undefined});let d={};try{d=await r.json()}catch(e){}if(r.status===403&&d&&d.error==="banned")S.ban={until:d.until,reason:d.reason||""};return{ok:r.ok,status:r.status,d}}catch(e){return{ok:false,status:0,d:{error:"network"}}}}
 function logoutLocal(){TOK="";try{localStorage.removeItem("kurulush_tok")}catch(e){}const th=S.theme,nt=S.notif;S=fresh();S.theme=th;S.notif=nt;S.step="auth"}
 async function loadMsgs(){const r=await api("GET","chats/"+S.chat+"/messages");if(r.ok)S.msgs=r.d.messages}
@@ -372,7 +374,7 @@ function tabView(){
     const l=S.myTab==="c"?own:jn;
     return head("Мои стартапы")+(S.pinv.length?'<button class="card" data-a="pinv" style="display:flex;align-items:center;justify-content:space-between;background:var(--acs)"><b>Подтвердить вложения</b><span class="bd">'+S.pinv.length+'</span></button>':'')+'<button class="card" data-a="myreqs" style="display:flex;align-items:center;justify-content:space-between;background:var(--ln)"><b>Мои заявки</b><span class="bd" style="'+(S.pending.length?"":"background:var(--card);color:var(--mut)")+'">'+S.pending.length+'</span></button><div class="seg"><button class="'+(S.myTab==="c"?"on":"")+'" data-a="mytab" data-m="c">Созданные<span class="bd">'+own.length+'</span></button><button class="'+(S.myTab==="j"?"on":"")+'" data-a="mytab" data-m="j">Участвую<span class="bd">'+jn.length+'</span></button></div><div class="ct">'+(l.length?l.map(card).join(""):'<div class="pad" style="text-align:center"><p class="mut" style="margin:20px 0">'+(S.myTab==="c"?"Вы пока ничего не создали":"Вы пока ни к чему не присоединились")+'</p><button class="btn w" data-a="tab" data-t="'+(S.myTab==="c"?"create":"feed")+'">'+(S.myTab==="c"?"Создать стартап":"Перейти в ленту")+'</button></div>')+'</div>';}
   if(t==="profile"){
-    const own=all().filter(isMine).length,jn=all().filter(x=>S.joined.includes(x.id)&&!isMine(x)).length,nc=S.chats.length;
+    const own=all().filter(isMine).length,jn=all().filter(x=>S.joined.includes(x.id)&&!isMine(x)).length,nc=unreadAll();
     if(S.edit)return head("Профиль")+'<div class="ct pad"><p class="lb">Имя</p><input class="in" id="pn" value="'+esc(u.name)+'"><p class="lb">Юзернейм (латиница, цифры, _)</p><input class="in" id="un" placeholder="username" autocapitalize="off" value="'+esc(u.uname||"")+'"><p class="lb">Роль</p><select class="in" id="pr">'+ROLES.map(r=>'<option'+((r===u.role||(r==="Другое"&&!ROLES.includes(u.role)))?" selected":"")+'>'+r+'</option>').join("")+'</select><input class="in" id="prc" maxlength="30" placeholder="Своя роль (если выбрано «Другое»)" value="'+esc(ROLES.includes(u.role)?"":(u.role||""))+'"><p class="lb">О себе</p><textarea class="in" id="pa" maxlength="300">'+esc(u.about||"")+'</textarea><p class="lb">Ссылки на соцсети (до 3)</p>'+[0,1,2].map(i=>'<input class="in" id="l'+i+'" placeholder="instagram.com/ваш_ник" value="'+esc((u.links||[])[i]||"")+'">').join("")+'<button class="btn" data-a="saveprof">Сохранить</button><button class="btn w" style="margin-top:10px" data-a="canceledit">Назад</button></div>';
     return head("Профиль")+'<div class="ct"><div class="avw"><button class="av" data-a="zoom" data-w="me">'+((S.user&&S.user.photo)?'<img src="'+esc((S.user&&S.user.photo))+'" alt="Фото профиля" style="width:100%;height:100%;object-fit:cover">':ic("profile",56))+'</button><button class="pen" data-a="photomenu" aria-label="Изменить фото">'+PEN+'</button></div><p style="text-align:center;font-size:22px;font-weight:700">'+esc(u.name)+'</p>'+(u.uname?'<p style="text-align:center;color:var(--ac);font-weight:600;margin:-2px 0 2px">@'+esc(u.uname)+'</p>':(S.user&&u.id===S.user.id?'<button class="lnk" data-a="edit" style="margin:0 auto 2px;padding:0">Добавить юзернейм</button>':''))+'<p class="mut" style="text-align:center">'+esc(u.role||"")+((S.user&&S.user.pro)?' · Pro до '+(S.user.proUntil?new Date(S.user.proUntil).toLocaleDateString("ru-RU"):"…"):"")+'</p><div class="stat"><div data-a="gomy" data-m="c" style="cursor:pointer"><b>'+own+'</b><span class="mut">создано</span></div><div data-a="gomy" data-m="j" style="cursor:pointer"><b>'+jn+'</b><span class="mut">участвую</span></div><button data-a="ulist" data-k="followers" data-id="'+S.user.id+'"><b>'+S.mystats.followers+'</b><span class="mut">подписчики</span></button><button data-a="ulist" data-k="following" data-id="'+S.user.id+'"><b>'+S.mystats.following+'</b><span class="mut">подписки</span></button></div><div class="card" style="cursor:default"><p class="mut">О себе</p><p>'+(u.about?esc(u.about):"Расскажите о себе и своих навыках")+'</p></div>'+linksHtml(u.links)+'<div class="pad"><button class="btn" data-a="chats" style="margin-bottom:10px">Чаты'+(nc?'<span class="bd" style="background:#fff;color:var(--ac)">'+nc+'</span>':"")+'</button><button class="btn w" data-a="edit">Редактировать профиль</button></div></div>';}
   const row=(a,l,r)=>'<button class="row" data-a="'+a+'"><span>'+l+'</span><span class="mut">'+(r||"›")+'</span></button>';
@@ -550,7 +552,7 @@ function reqsView(){
 }
 function chatsView(){
   const gl=S.groups.map(g=>'<button class="card" data-a="gopen" data-sid="'+esc(g.sid)+'"><b>'+esc(g.title)+(g.mention?'<span class="bd">@</span>':"")+(g.unread?'<span class="bd">'+g.unread+'</span>':"")+'</b><p class="mut">'+esc(g.last||"Групповой чат проекта")+'</p></button>').join("");
-  const pl=S.chats.map(c=>'<button class="card" data-a="chatopen" data-id="'+esc(c.cid)+'"><b>'+esc(c.title)+'</b><p class="mut">'+esc(c.with)+(c.last?" · "+esc(c.last.slice(0,40)):"")+'</p></button>').join("");
+  const pl=S.chats.map(c=>'<button class="card" data-a="chatopen" data-id="'+esc(c.cid)+'"><b>'+esc(c.title)+(c.unread&&S.chat!==c.cid?'<span class="bd">'+c.unread+'</span>':"")+'</b><p class="mut">'+esc(c.with)+(c.last?" · "+esc(c.last.slice(0,40)):"")+'</p></button>').join("");
   return '<div class="ov"><button class="bk" data-a="chatsx">‹ Назад</button><div class="hd" style="padding-top:0"><h1>Чаты</h1></div><div class="ct">'+(gl+pl||'<p class="mut" style="text-align:center;margin:30px 20px">Чатов пока нет. Откройте идею в ленте и нажмите «Написать»</p>')+'</div></div>';
 }
 function chatView(){
@@ -745,7 +747,7 @@ async function act(a,d){
   else if(a==="ulist"){S.ulist={title:d.k==="followers"?"Подписчики":"Подписки",users:null};render();const r=await api("GET","users/"+d.id+"/"+d.k);S.ulist.users=r.ok?r.d.users:[]}
   else if(a==="ulx")S.ulist=null;
   else if(a==="gopen"){S.gc=d.sid;S.gd=null;S.ginfo=false;S.gdraft="";S.sheet=null;render();await loadG();api("POST","gchat/"+d.sid+"/seen");render();const el=$("#gmsgs");if(el)el.scrollTop=el.scrollHeight;loadAll().then(()=>{})}
-  else if(a==="gcx"){S.gc=null;S.gd=null;S.ginfo=false;loadAll().then(()=>render())}
+  else if(a==="gcx"){S.groups.forEach(g=>{if(g.sid===S.gc)g.unread=g.mention=0});S.gc=null;S.gd=null;S.ginfo=false;loadAll().then(()=>render())}
   else if(a==="ginfo")S.ginfo=true;
   else if(a==="ginfox")S.ginfo=false;
   else if(a==="greply"){const m=S.gd&&S.gd.messages.find(x=>x.k===d.k);if(m){S.greply={k:m.k,name:m.name||"",text:(m.text||(m.att&&m.att.name)||"").slice(0,80)};S.gdraft=($("#gm")||{}).value||"";render();const n=$("#gm");if(n)n.focus()}return}
@@ -800,7 +802,7 @@ async function act(a,d){
   else if(a==="chats"){S.chatsv=true;loadAll().then(()=>render())}
   else if(a==="chatsx")S.chatsv=false;
   else if(a==="chatopen"){S.dmName=null;S.chat=d.id;S.msgs=[];render();await loadMsgs()}
-  else if(a==="chatx"){S.chat=null;loadAll().then(()=>render())}
+  else if(a==="chatx"){S.chats.forEach(c=>{if(c.cid===S.chat)c.unread=0});S.chat=null;loadAll().then(()=>render())}
   else if(a==="send"){const i=$("#cm"),t=i&&i.value.trim();if(!t||!S.chat)return;i.value="";const r=await api("POST","chats/"+S.chat+"/messages",{text:t});if(!r.ok){net(r);toast("Не удалось отправить");return}await loadAll();render();const m=$("#msgs");if(m)m.scrollTop=m.scrollHeight;const n=$("#cm");if(n)n.focus();return}
   else if(a==="delask"){const x=find(d.id);if(!x)return;S.cf={h:"Удалить стартап «"+x.title+"»?",p:isMine(x)?"Он исчезнет из ленты. Это нельзя отменить.":"Это чужой стартап автора «"+esc(x.by||"")+"». Он исчезнет из ленты вместе с участниками, чатом и файлами. Это нельзя отменить.",b:"Удалить",a:"delok",id:d.id}}
   else if(a==="banask")S.bf={id:d.id,n:d.n,days:7,reason:""};
