@@ -552,6 +552,8 @@ async function route(req) {
     if (!p[2] && m === "PUT") {
       if (s.own !== me.id) return err("forbidden", 403);
       if (b.links !== undefined) s.links = (Array.isArray(b.links) ? b.links : []).slice(0, 3).map(cleanUrl).filter(Boolean);
+      // реквизиты для инвестиций можно добавить или изменить после публикации
+      if (b.pay !== undefined) s.pay = (Array.isArray(b.pay) ? b.pay : []).slice(0, 4).map((x) => ({ t: PAYT.includes(x && x.t) ? x.t : "other", v: clip(x && x.v, 150) })).filter((x) => x.v);
       await S.setJSON(sid, s);
       return json({ startup: s });
     }
