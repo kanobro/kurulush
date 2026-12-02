@@ -201,7 +201,7 @@ async function route(req) {
     const name = clip(b.name, 40), role = clip(b.role, 30) || "Другое";
     let contact, viaGoogle = false;
     if (b.ticket) { const t = verifyObj(b.ticket); if (!t || t.k !== "t") return err("ticket", 401); contact = t.c; viaGoogle = !!t.g; }
-    else { contact = clip(b.contact, 80); if (isMail(contact) || /^\s*tg:/i.test(contact) || !validContact(contact)) return err("contact"); if (smsOn()) return err("sms_required", 403); }
+    else { contact = clip(b.contact, 80); if (isMail(contact) || /^\s*tg:/i.test(contact) || !validContact(contact)) return err("contact"); return err(smsOn() ? "sms_required" : "phone_closed", 403); }
     if (!name) return err("name");
     if (!viaGoogle && String(b.password || "").length < 6) return err("password");
     const k = ckey(contact);
