@@ -23,6 +23,9 @@ const isPlat = (u) => String(process.env.ADMIN_CONTACTS || "").split(",").map((x
 // Блокировка аккаунта администратором платформы: until = 0 — навсегда, иначе время окончания (мс)
 const BAN_DAYS = [1, 3, 7, 30, 0];
 const banInfo = (u) => (u && u.ban && (u.ban.until === 0 || u.ban.until > Date.now()) ? { until: u.ban.until, reason: u.ban.reason || "" } : null);
+// жалоба на пользователя: 24 часа нельзя создавать стартапы и писать сообщения (данные не трогаем)
+const limInfo = (u) => (u && u.lim && u.lim.until > Date.now() ? { until: u.lim.until } : null);
+const limErr = (l) => new Response(JSON.stringify({ error: "limited", until: l.until }), { status: 403, headers: { "content-type": "application/json" } });
 const banErr = (bi) => new Response(JSON.stringify({ error: "banned", until: bi.until, reason: bi.reason }), { status: 403, headers: { "content-type": "application/json" } });
 const pollView = (pl, uid) => {
   const votes = pl.votes || {};
@@ -104,7 +107,7 @@ async function list(store, prefix) {
   const { blobs } = await store.list({ prefix });
   return (await Promise.all(blobs.map(async (b) => ({ key: b.key, v: await store.get(b.key, { type: "json" }) })))).filter((x) => x.v);
 }
-const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: u.photo || null, thumb: u.thumb || null, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [], orig: !!(u.orig && u.photo) });
+const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: u.photo || null, thumb: u.thumb || null, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [], orig: !!(u.orig && u.photo), lim: limInfo(u) });
 const pubUser = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, about: u.about || "", photo: u.photo || null, links: u.links || [], pro: hasPro(u), pins: hasPro(u) ? u.pins || [] : [] });
 const lite = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, thumb: u.thumb || null, pro: hasPro(u) });
 const cleanUrl = (x) => {
@@ -242,6 +245,7 @@ async function route(req) {
   const me = uid && (await U.get(uid, { type: "json" }));
   if (!me) return err("auth", 401);
   { const bi = !isPlat(me) && banInfo(me); if (bi) return banErr(bi); }
+  const myLim = !isPlat(me) && limInfo(me);
 
   // закреплённые проекты в профиле (Pro): до 3 своих стартапов, порядок = порядок в массиве
   if (p[0] === "me" && p[1] === "orig" && m === "GET") {
@@ -462,7 +466,7 @@ async function route(req) {
   if (p[0] === "reports" && m === "GET") {
     if (!isPlat(me)) return err("forbidden", 403);
     const rows = (await list(RP, "r:")).map((x) => x.v).sort((a, b) => b.ts - a.ts).slice(0, 100), out = [];
-    for (const r of rows) { const [a1, t1] = await Promise.all([U.get(r.by, { type: "json" }), U.get(r.target, { type: "json" })]); out.push({ ...r, by: a1 ? lite(a1) : { name: "удалён" }, target: t1 ? { ...lite(t1), ban: banInfo(t1), plat: isPlat(t1) } : { name: "удалён" } }); }
+    for (const r of rows) { const [a1, t1] = await Promise.all([U.get(r.by, { type: "json" }), U.get(r.target, { type: "json" })]); out.push({ ...r, by: a1 ? lite(a1) : { name: "удалён" }, target: t1 ? { ...lite(t1), ban: banInfo(t1), lim: limInfo(t1), plat: isPlat(t1) } : { name: "удалён" } }); }
     return json({ reports: out });
   }
   if (p[0] === "invites" && p[1] && p[2] === "accept" && m === "POST") {
@@ -508,6 +512,18 @@ async function route(req) {
       if (!Object.prototype.hasOwnProperty.call(REPORTS, cat)) return err("cat");
       if (REPORTS[cat].length && !REPORTS[cat].includes(sub1)) return err("sub");
       await RP.setJSON("r:" + String(Date.now()).padStart(13, "0") + ":" + rid(), { by: me.id, target: t.id, cat, sub: sub1, comment: clip(b.comment, 500), ts: Date.now() });
+      // ограничение на 24 часа; один и тот же человек может продлить его не чаще раза в сутки
+      if (!isPlat(t)) {
+        const rk = "rpl:" + me.id + ":" + t.id, last = Number(await K.get(rk)) || 0;
+        // защита от массовых жалоб: один человек может ограничить не больше 3 разных людей за сутки
+        const ck = "rpn:" + me.id, mine = ((await K.get(ck, { type: "json" })) || []).filter((x) => Date.now() - x < DAY);
+        if (Date.now() - last > DAY && mine.length < 3) { await K.set(rk, String(Date.now())); await K.setJSON(ck, [...mine, Date.now()]); t.lim = { until: Date.now() + DAY, at: Date.now(), by: me.id }; await U.setJSON(t.id, t); }
+      }
+      return json({ ok: true });
+    }
+    if (p[2] === "lim" && m === "DELETE") {
+      if (!isPlat(me)) return err("forbidden", 403);
+      delete t.lim; await U.setJSON(t.id, t);
       return json({ ok: true });
     }
     if (p[2] === "pro" && m === "DELETE") {
@@ -548,7 +564,7 @@ async function route(req) {
     }
     if (!p[2] && m === "GET") {
       const mem0 = await memberSet(); const projects = (await list(S, "")).map((x) => viewS(x.v, mem0)).filter((x) => x.own === t.id).sort((a, b) => b.ts - a.ts);
-      return json({ user: pubUser(t), projects, followers: (await list(F, "f:" + t.id + ":")).length, following: (await list(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), plat: isPlat(t), proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null } : {}) });
+      return json({ user: pubUser(t), projects, followers: (await list(F, "f:" + t.id + ":")).length, following: (await list(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), lim: limInfo(t), plat: isPlat(t), proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null } : {}) });
     }
   }
 
@@ -556,6 +572,7 @@ async function route(req) {
     if (!p[1]) {
       if (m === "GET") { const mem1 = await memberSet(); return json({ startups: await withBp((await list(S, "")).map((x) => viewS(x.v, mem1)).sort((a, b) => b.ts - a.ts)) }); }
       if (m === "POST") {
+        if (myLim) return limErr(myLim);
         const own = (await list(S, "")).filter((x) => x.v.own === me.id).length;
         if (own >= 1 && !hasPro(me)) return err("pro_required", 402);
         const title = clip(b.title, 40), short = clip(b.short, 80);
@@ -735,6 +752,7 @@ async function route(req) {
       return json({ title: s.title, meta: { desc: ch.desc, photo: ch.photo, perm: ch.perm, slow: ch.slow }, members, messages: msgs, pins, owner, admin, mute: !!(await K.get("mute:" + me.id + ":" + sid)) });
     }
     if (sub === "messages" && m === "POST") {
+      if (myLim) return limErr(myLim);
       const text = clip(b.text, 1000);
       let att = null;
       if (b.att && b.att.id) {
@@ -769,6 +787,7 @@ async function route(req) {
       return json({ ok: true });
     }
     if (sub === "upload" && m === "POST") {
+      if (myLim) return limErr(myLim);
       if (!owner && !ch.perm.media) return err("media_off", 403);
       const name = clip(b.name, 100) || "file";
       const buf = Buffer.from(String(b.data || ""), "base64");
@@ -903,6 +922,7 @@ async function route(req) {
       msg.rx = rx; await C.setJSON(k, msg);
       return json({ ok: true, rx });
     }
+    if ((b.op === "edit" || b.op === "fwd") && myLim) return limErr(myLim);
     if (b.op === "edit") {
       if (msg.from !== me.id || msg.poll) return err("forbidden", 403);
       const text = clip(b.text, ctx.g ? 1000 : 500);
@@ -953,6 +973,8 @@ async function route(req) {
         const fresh = msgs.filter((x) => x.ts > seen && x.from !== me.id && !x.sys), last = msgs[msgs.length - 1];
         groups.push({ sid: s0.id, title: s0.title, photo: (s0.chat && s0.chat.photo) || null, last: last ? (last.text || (last.att ? last.att.name : "")).slice(0, 60) : "", ts: last ? last.ts : s0.ts, unread: muted ? 0 : fresh.length, mention: fresh.filter((x) => (x.mn || []).includes(me.id)).length, muted });
       }
+      // фото и актуальное имя собеседника в личных чатах
+      for (const r of rows) { if (!r.wid) continue; const pu = await U.get(r.wid, { type: "json" }); if (pu) { r.wph = pu.thumb || null; if (String(r.cid).startsWith("dm_")) r.title = pu.name; } }
       return json({ chats: rows, groups: groups.sort((a, b) => b.ts - a.ts) });
     }
     const cid = p[1];
@@ -961,6 +983,7 @@ async function route(req) {
     const { other } = dA;
     if (m === "POST" && other && (await blockedEither(me.id, other.id))) return err("blocked", 403);
     if (p[2] === "upload" && m === "POST") {
+      if (myLim) return limErr(myLim);
       const name = clip(b.name, 100) || "file";
       const buf = Buffer.from(String(b.data || ""), "base64");
       if (!buf.length || buf.length > 3 * 1024 * 1024) return err("size", 413);
@@ -1008,6 +1031,7 @@ async function route(req) {
       return json({ messages: rows, pins });
     }
     if (p[2] === "messages" && m === "POST") {
+      if (myLim) return limErr(myLim);
       const text = clip(b.text, 500);
       let att = null;
       if (b.att && b.att.id) {
