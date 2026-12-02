@@ -404,7 +404,7 @@ async function route(req) {
     else if (f === "pro") users = users.filter(hasPro);
     else if (f === "banned") users = users.filter((u) => banInfo(u));
     users.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    return json({ users: users.slice(0, 500).map((u) => ({ ...lite(u), ts: u.ts || null, ban: banInfo(u) })) });
+    return json({ users: users.slice(0, 500).map((u) => ({ ...lite(u), ts: u.ts || null, ban: banInfo(u), plat: isPlat(u), proInfo: hasPro(u) ? { plan: u.pro, until: u.proUntil || null } : null })) });
   }
   if (p[0] === "admin" && p[1] === "stats" && m === "GET") {
     if (!isPlat(me)) return err("forbidden", 403);
@@ -465,6 +465,11 @@ async function route(req) {
       await RP.setJSON("r:" + String(Date.now()).padStart(13, "0") + ":" + rid(), { by: me.id, target: t.id, cat, sub: sub1, comment: clip(b.comment, 500), ts: Date.now() });
       return json({ ok: true });
     }
+    if (p[2] === "pro" && m === "DELETE") {
+      if (!isPlat(me)) return err("forbidden", 403);
+      t.pro = null; t.proUntil = null; await U.setJSON(t.id, t);
+      return json({ ok: true });
+    }
     if (p[2] === "ban" && (m === "POST" || m === "DELETE")) {
       if (!isPlat(me)) return err("forbidden", 403);
       if (t.id === me.id || isPlat(t)) return err("own");
@@ -498,7 +503,7 @@ async function route(req) {
     }
     if (!p[2] && m === "GET") {
       const mem0 = await memberSet(); const projects = (await list(S, "")).map((x) => viewS(x.v, mem0)).filter((x) => x.own === t.id).sort((a, b) => b.ts - a.ts);
-      return json({ user: pubUser(t), projects, followers: (await list(F, "f:" + t.id + ":")).length, following: (await list(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), plat: isPlat(t) } : {}) });
+      return json({ user: pubUser(t), projects, followers: (await list(F, "f:" + t.id + ":")).length, following: (await list(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), plat: isPlat(t), proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null } : {}) });
     }
   }
 
