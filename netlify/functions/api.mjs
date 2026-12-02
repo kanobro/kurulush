@@ -791,6 +791,9 @@ async function route(req) {
     }
     if (p[2] === "messages" && m === "GET") {
       const rows = (await list(C, cid + ":")).sort((a, b) => (a.key < b.key ? -1 : 1)).map((x) => x.v);
+      // открыл чат — всё прочитано
+      const mine = await I.get(me.id + ":" + cid, { type: "json" });
+      if (mine && mine.unread) { mine.unread = 0; await I.setJSON(me.id + ":" + cid, mine); }
       return json({ messages: rows });
     }
     if (p[2] === "messages" && m === "POST") {
@@ -798,8 +801,8 @@ async function route(req) {
       const ts = Date.now();
       await C.setJSON(cid + ":" + String(ts).padStart(13, "0") + ":" + rid(), { from: me.id, text, ts });
       const entry = (partner) => ({ cid, title: title || (partner ? partner.name : "Пользователь"), with: title ? (partner ? partner.name : "Пользователь") : "Личные сообщения", wid: partner ? partner.id : null, last: text.slice(0, 60), ts });
-      await I.setJSON(me.id + ":" + cid, entry(other));
-      if (other) await I.setJSON(other.id + ":" + cid, entry(me));
+      await I.setJSON(me.id + ":" + cid, { ...entry(other), unread: 0 });
+      if (other) { const prev = await I.get(other.id + ":" + cid, { type: "json" }); await I.setJSON(other.id + ":" + cid, { ...entry(me), unread: ((prev && prev.unread) || 0) + 1 }); }
       return json({ ok: true });
     }
   }
