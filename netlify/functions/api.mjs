@@ -104,9 +104,9 @@ async function list(store, prefix) {
   const { blobs } = await store.list({ prefix });
   return (await Promise.all(blobs.map(async (b) => ({ key: b.key, v: await store.get(b.key, { type: "json" }) })))).filter((x) => x.v);
 }
-const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: u.photo || null, thumb: u.thumb || null, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null });
-const pubUser = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, about: u.about || "", photo: u.photo || null, links: u.links || [] });
-const lite = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, thumb: u.thumb || null });
+const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: u.photo || null, thumb: u.thumb || null, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [] });
+const pubUser = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, about: u.about || "", photo: u.photo || null, links: u.links || [], pro: hasPro(u), pins: hasPro(u) ? u.pins || [] : [] });
+const lite = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, thumb: u.thumb || null, pro: hasPro(u) });
 const cleanUrl = (x) => {
   let t = String(x || "").trim().slice(0, 200); if (!t) return null;
   if (!/^https?:\/\//i.test(t)) t = "https://" + t;
@@ -243,6 +243,14 @@ async function route(req) {
   if (!me) return err("auth", 401);
   { const bi = !isPlat(me) && banInfo(me); if (bi) return banErr(bi); }
 
+  // закреплённые проекты в профиле (Pro): до 3 своих стартапов, порядок = порядок в массиве
+  if (p[0] === "me" && p[1] === "pins" && m === "PUT") {
+    if (!hasPro(me)) return err("pro_required", 402);
+    const mine = new Set((await list(S, "")).filter((x) => x.v.own === me.id).map((x) => x.v.id));
+    me.pins = [...new Set((Array.isArray(b.pins) ? b.pins : []).map(String))].filter((x) => mine.has(x)).slice(0, 3);
+    await U.setJSON(me.id, me);
+    return json({ pins: me.pins });
+  }
   if (p[0] === "me") {
     if (m === "GET") return json({ admin: isPlat(me), user: pub(me), followers: (await list(F, "f:" + me.id + ":")).length, following: (await list(F, "g:" + me.id + ":")).length });
     if (m === "PUT") {
@@ -318,6 +326,8 @@ async function route(req) {
     const base = s.own === me.id || mem.has(s.id) ? { ...s, hasPay: !!(s.pay && s.pay.length) } : { ...s, pay: undefined, chat: undefined, hasPay: !!(s.pay && s.pay.length) };
     return { ...base, invs: (s.invs || []).filter((e) => s.own === me.id || e.st !== "rejected" || e.uid === me.id) };
   };
+  // bp = у автора есть Pro (для значка в ленте)
+  const withBp = async (arr) => { const ids = [...new Set(arr.map((x) => x.own))], pro = {}; await Promise.all(ids.map(async (id) => { const u = await U.get(id, { type: "json" }); pro[id] = !!(u && hasPro(u)); })); return arr.map((x) => ({ ...x, bp: pro[x.own] })); };
   const defChat = () => ({ desc: "", photo: null, perm: { info: false, pin: false, media: true }, slow: 0, pins: [], admins: [] });
 
   if (p[0] === "investments" && p[1] === "pending" && m === "GET") {
@@ -535,7 +545,7 @@ async function route(req) {
 
   if (p[0] === "startups") {
     if (!p[1]) {
-      if (m === "GET") { const mem1 = await memberSet(); return json({ startups: (await list(S, "")).map((x) => viewS(x.v, mem1)).sort((a, b) => b.ts - a.ts) }); }
+      if (m === "GET") { const mem1 = await memberSet(); return json({ startups: await withBp((await list(S, "")).map((x) => viewS(x.v, mem1)).sort((a, b) => b.ts - a.ts)) }); }
       if (m === "POST") {
         const own = (await list(S, "")).filter((x) => x.v.own === me.id).length;
         if (own >= 1 && !hasPro(me)) return err("pro_required", 402);
@@ -857,7 +867,7 @@ async function route(req) {
     const id = rid(); await M.set("b/" + id, data); await M.setJSON("m/" + id, { ...meta, sid: owner });
     return { id, name: meta.name, type: meta.type, size: meta.size };
   };
-  const REACT = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
+  const REACT = ["👍", "❤️", "😂", "😮", "😢", "🔥", "👏", "🙏", "🎉", "💯", "🤝", "💪", "😍", "🤔", "😎", "🥰", "🤩", "😁", "👀", "✅", "👎", "😡"];
 
   // действия с сообщением: реакция, редактирование, удаление, пересылка (и в группах, и в личных чатах)
   if (p[0] === "msg" && m === "POST") {
