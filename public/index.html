@@ -304,6 +304,29 @@ const all=()=>S.startups;
 const isMine=x=>!!S.user&&x.own===S.user.id;
 const find=id=>all().find(x=>x.id===id);
 const members=x=>x.members||0;
+/* Черновик формы «Создать»: сохраняется при каждом вводе в localStorage (свой у каждого пользователя), восстанавливается после любой перерисовки и после перезапуска */
+const DF=["ti","sh","fu","lo","cy","pt0","pv0","pt1","pv1","pt2","pv2","pl0","pl1","pl2"];
+const dKey=()=>"kurulush_draft_"+(S.user?S.user.id:"x");
+const dShown=k=>[...document.querySelectorAll('[data-more="'+k+'"]')].filter(e=>e.style.display!=="none").length;
+function saveDraft(){
+  if(S.tab!=="create"||S.edit||!$("#ti"))return;
+  const v={look:draftLook,cat:draftCat,more:{pay:dShown("pay"),link:dShown("link")}};let any=draftLook.length||draftCat;
+  DF.forEach(id=>{const e=$("#"+id);if(e){v[id]=e.value;if(e.tagName!=="SELECT"&&e.value.trim())any=true}});
+  try{any?localStorage.setItem(dKey(),JSON.stringify(v)):localStorage.removeItem(dKey())}catch(e){}
+  const c=$("#dclr");if(c)c.style.display=any?"":"none";
+}
+function loadDraft(){
+  if(!$("#ti"))return;let v=null;try{v=JSON.parse(localStorage.getItem(dKey())||"null")}catch(e){}
+  if(!v)return;
+  DF.forEach(id=>{const e=$("#"+id);if(e&&v[id]!=null)e.value=v[id]});
+  draftLook=Array.isArray(v.look)?v.look:[];draftCat=v.cat||"";
+  document.querySelectorAll('[data-a="chip"]').forEach(e=>e.classList.toggle("on",draftLook.includes(e.dataset.c)));
+  document.querySelectorAll('[data-a="cat"]').forEach(e=>e.classList.toggle("on",e.dataset.c===draftCat));
+  const lo=$("#lo");if(lo)lo.style.display=draftLook.includes("Другое")?"block":"none";
+  ["pay","link"].forEach(k=>{const rows=[...document.querySelectorAll('[data-more="'+k+'"]')],n=(v.more&&v.more[k])||1;rows.forEach((e,i)=>{if(i<n)e.style.display=""});if(rows.every(e=>e.style.display!=="none")){const b=document.querySelector('[data-a="addmore"][data-k="'+k+'"]');if(b)b.remove()}});
+  const c=$("#dclr");if(c)c.style.display="";
+}
+function clearDraft(){try{localStorage.removeItem(dKey())}catch(e){}draftLook=[];draftCat=""}
 /* Непрочитанные сообщения: личные чаты (кроме открытого сейчас) + групповые чаты проектов */
 const unreadAll=()=>S.chats.reduce((n,c)=>n+(c.cid!==S.chat&&c.unread||0),0)+S.groups.reduce((n,g)=>n+(g.sid!==S.gc&&g.unread||0),0);
 async function api(m,p,b){try{const r=await fetch("/api/"+p,{method:m,headers:{"content-type":"application/json",...(TOK?{authorization:"Bearer "+TOK}:{})},body:b?JSON.stringify(b):undefined});let d={};try{d=await r.json()}catch(e){}if(r.status===403&&d&&d.error==="banned")S.ban={until:d.until,reason:d.reason||""};return{ok:r.ok,status:r.status,d}}catch(e){return{ok:false,status:0,d:{error:"network"}}}}
@@ -368,7 +391,7 @@ function tabView(){
   const u=S.user,t=S.tab;
   if(t==="feed"){const nf=S.flt.cats.length+S.flt.look.length+(S.flt.city?1:0)+(S.flt.sort==="old"?1:0),q0=S.q||"";
     return head("Лента")+'<div class="pad srow"><label class="sbox"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" enterkeyhint="search" aria-label="Поиск" placeholder="Идеи, люди или @юзернейм" autocomplete="off" spellcheck="false" value="'+esc(q0)+'"></label><button class="fbtn'+(nf?' on':'')+'" data-a="flt" aria-label="Фильтры"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>'+(nf?'<span class="fb">'+nf+'</span>':"")+'</button></div><div class="ct" id="list">'+(q0.startsWith("@")?peopleBody():feedBody(q0))+'</div>'}
-  if(t==="create")return head("Создать")+'<div class="ct pad"><input class="in" id="ti" maxlength="40" placeholder="Название стартапа"><input class="in" id="sh" maxlength="80" placeholder="Краткое описание"><textarea class="in" id="fu" placeholder="Полное описание идеи (обязательно)"></textarea><p class="lb">Кого вы ищете (обязательно, можно несколько)</p><div class="chips">'+LOOK.map(x=>'<button class="chip" data-a="chip" data-c="'+x+'">'+x+'</button>').join("")+'</div><input class="in" id="lo" maxlength="30" placeholder="Напишите свою специальность" style="display:none"><p class="lb">Вид идеи (обязательно)</p><div class="chips">'+CATS.map(c=>'<button class="chip" data-a="cat" data-c="'+esc(c)+'">'+esc(c)+'</button>').join("")+'</div><p class="lb">Город</p><input class="in" id="cy" list="cl" maxlength="40" placeholder="Например: Бишкек"><datalist id="cl">'+CITIES.map(c=>'<option value="'+c+'">').join("")+'</datalist><p class="lb">Как вы принимаете инвестиции (реквизиты видят только участники проекта)</p>'+[0,1,2].map(i=>'<div data-more="pay"'+(i?' style="display:none"':'')+'><select class="in" id="pt'+i+'" style="margin-bottom:6px">'+Object.keys(PAYT).map(k=>'<option value="'+k+'">'+PAYT[k]+'</option>').join("")+'</select><input class="in" id="pv'+i+'" maxlength="150" placeholder="'+(i?"Ещё способ (необязательно)":"Например: MBank +996 700 123 456")+'"></div>').join("")+'<button class="lnk" data-a="addmore" data-k="pay" style="margin:0 0 12px">+ Добавить ещё способ</button><p class="lb">Ссылки на соцсети проекта (необязательно)</p>'+[0,1,2].map(i=>'<div data-more="link"'+(i?' style="display:none"':'')+'><input class="in" id="pl'+i+'" placeholder="instagram.com/…, t.me/…"></div>').join("")+'<button class="lnk" data-a="addmore" data-k="link" style="margin:0 0 12px">+ Добавить ещё ссылку</button><p class="err" id="err"></p><button class="btn" data-a="publish">Опубликовать</button></div>';
+  if(t==="create")return head("Создать")+'<div class="ct pad"><input class="in" id="ti" maxlength="40" placeholder="Название стартапа"><input class="in" id="sh" maxlength="80" placeholder="Краткое описание"><textarea class="in" id="fu" placeholder="Полное описание идеи (обязательно)"></textarea><p class="lb">Кого вы ищете (обязательно, можно несколько)</p><div class="chips">'+LOOK.map(x=>'<button class="chip" data-a="chip" data-c="'+x+'">'+x+'</button>').join("")+'</div><input class="in" id="lo" maxlength="30" placeholder="Напишите свою специальность" style="display:none"><p class="lb">Вид идеи (обязательно)</p><div class="chips">'+CATS.map(c=>'<button class="chip" data-a="cat" data-c="'+esc(c)+'">'+esc(c)+'</button>').join("")+'</div><p class="lb">Город</p><input class="in" id="cy" list="cl" maxlength="40" placeholder="Например: Бишкек"><datalist id="cl">'+CITIES.map(c=>'<option value="'+c+'">').join("")+'</datalist><p class="lb">Как вы принимаете инвестиции (реквизиты видят только участники проекта)</p>'+[0,1,2].map(i=>'<div data-more="pay"'+(i?' style="display:none"':'')+'><select class="in" id="pt'+i+'" style="margin-bottom:6px">'+Object.keys(PAYT).map(k=>'<option value="'+k+'">'+PAYT[k]+'</option>').join("")+'</select><input class="in" id="pv'+i+'" maxlength="150" placeholder="'+(i?"Ещё способ (необязательно)":"Например: MBank +996 700 123 456")+'"></div>').join("")+'<button class="lnk" data-a="addmore" data-k="pay" style="margin:0 0 12px">+ Добавить ещё способ</button><p class="lb">Ссылки на соцсети проекта (необязательно)</p>'+[0,1,2].map(i=>'<div data-more="link"'+(i?' style="display:none"':'')+'><input class="in" id="pl'+i+'" placeholder="instagram.com/…, t.me/…"></div>').join("")+'<button class="lnk" data-a="addmore" data-k="link" style="margin:0 0 12px">+ Добавить ещё ссылку</button><p class="err" id="err"></p><button class="btn" data-a="publish">Опубликовать</button><button class="lnk" id="dclr" data-a="dclrask" style="display:none;margin:12px auto 0">Очистить форму</button></div>';
   if(t==="startups"){
     const own=all().filter(isMine),jn=all().filter(x=>S.joined.includes(x.id)&&!isMine(x));
     const l=S.myTab==="c"?own:jn;
@@ -619,8 +642,10 @@ function render(){
   render0();
   SLAST=[...app.querySelectorAll(SCR)].map(e=>[e,scrKey(e)]);
   for(const [el,k] of SLAST){const v=SKEEP.get(k);if(v)el.scrollTop=v}
+  if(S.step==="main"&&S.tab==="create"&&!S.edit)loadDraft();
   if(TG)tgSync();
 }
+app.addEventListener("input",saveDraft);app.addEventListener("change",saveDraft);
 function render0(){
   document.documentElement.dataset.theme=effDark()?"dark":"light";
   save();
@@ -639,9 +664,9 @@ async function act(a,d){
   const mailErr=r=>r.ok?"":r.status===429?"Подождите 30 секунд и попробуйте снова":r.status===501?"Отправка писем пока не настроена":r.status===409?"Такой аккаунт уже есть":"Не удалось отправить письмо";
   if(S.step==="auth"||S.step==="role")S.auth.err="";
   const reset=()=>{S.nav=[];S.sheet=null;S.chat=null;S.chatsv=false;S.priv=false;S.cf=null;S.bf=null;S.paywall=false;S.party=null;S.psheet=null};
-  if(a==="chip"){const c=d.c,i=draftLook.indexOf(c);i<0?draftLook.push(c):draftLook.splice(i,1);const el=document.querySelector('[data-c="'+c+'"]');if(el)el.classList.toggle("on");if(c==="Другое"){const lo=$("#lo");if(lo)lo.style.display=draftLook.includes(c)?"block":"none"}return}
+  if(a==="chip"){const c=d.c,i=draftLook.indexOf(c);i<0?draftLook.push(c):draftLook.splice(i,1);const el=document.querySelector('[data-c="'+c+'"]');if(el)el.classList.toggle("on");if(c==="Другое"){const lo=$("#lo");if(lo)lo.style.display=draftLook.includes(c)?"block":"none"}saveDraft();return}
   else if(a==="apple"){toast("Вход через Apple появится позже");return}
-  else if(a==="addmore"){const rows=[...document.querySelectorAll('[data-more="'+d.k+'"]')],h=rows.find(e=>e.style.display==="none");if(h){h.style.display="";const f=h.querySelector("input");if(f)f.focus()}if(!rows.some(e=>e.style.display==="none")){const b=document.querySelector('[data-a="addmore"][data-k="'+d.k+'"]');if(b)b.remove()}return}
+  else if(a==="addmore"){const rows=[...document.querySelectorAll('[data-more="'+d.k+'"]')],h=rows.find(e=>e.style.display==="none");if(h){h.style.display="";const f=h.querySelector("input");if(f)f.focus()}if(!rows.some(e=>e.style.display==="none")){const b=document.querySelector('[data-a="addmore"][data-k="'+d.k+'"]');if(b)b.remove()}saveDraft();return}
   else if(a==="tglogin"){await tgLogin()}
   else if(a==="google"){toast(CFG.google?"Google загружается, попробуйте ещё раз":"Вход через Google пока не настроен");return}
   else if(a==="ph"){S.auth.screen="phone"}
@@ -742,7 +767,7 @@ async function act(a,d){
   else if(a==="fcat"){const i=S.flt.cats.indexOf(d.c);i<0?S.flt.cats.push(d.c):S.flt.cats.splice(i,1)}
   else if(a==="flook"){const i=S.flt.look.indexOf(d.c);i<0?S.flt.look.push(d.c):S.flt.look.splice(i,1)}
   else if(a==="freset")S.flt={sort:"new",cats:[],look:[]};
-  else if(a==="cat"){draftCat=d.c;if(typeof document.querySelectorAll==="function")document.querySelectorAll('[data-a="cat"]').forEach(e=>e.classList.toggle("on",e.dataset.c===d.c));return}
+  else if(a==="cat"){draftCat=d.c;if(typeof document.querySelectorAll==="function")document.querySelectorAll('[data-a="cat"]').forEach(e=>e.classList.toggle("on",e.dataset.c===d.c));saveDraft();return}
   else if(a==="invest"){S.invId=d.id;S.sheet="inv"}
   else if(a==="copy"){const x=find(S.invId);try{await navigator.clipboard.writeText(x.pay[+d.i].v);T="Скопировано"}catch(e){T="Не удалось скопировать"}}
   else if(a==="ulist"){S.ulist={title:d.k==="followers"?"Подписчики":"Подписки",users:null};render();const r=await api("GET","users/"+d.id+"/"+d.k);S.ulist.users=r.ok?r.d.users:[]}
@@ -787,7 +812,9 @@ async function act(a,d){
     const r=await api("POST","startups",{title:t,short:s,full:f,look,cat:draftCat,links:[0,1,2].map(i=>(($("#pl"+i)||{}).value||"").trim()).filter(Boolean),city:$("#cy").value.trim(),pay:[0,1,2].map(i=>({t:$("#pt"+i).value,v:$("#pv"+i).value.trim()})).filter(x=>x.v)});
     if(r.status===402){S.paywall=true;render();return}
     if(!r.ok){net(r);return err("Не удалось опубликовать")}
-    draftLook=[];draftCat="";S.tab="feed";await loadAll();T="Стартап опубликован"}
+    clearDraft();S.tab="feed";await loadAll();T="Стартап опубликован"}
+  else if(a==="dclrask")S.cf={h:"Очистить форму?",p:"Всё, что вы ввели в черновике, будет удалено.",b:"Очистить",a:"dclrok"};
+  else if(a==="dclrok"){clearDraft();S.cf=null}
   else if(a==="edit")S.edit=true;
   else if(a==="canceledit")S.edit=false;
   else if(a==="saveprof"){const r=await api("PUT","me",{name:$("#pn").value.trim(),role:($("#pr").value==="Другое"?($("#prc").value.trim()||"Другое"):$("#pr").value),about:$("#pa").value.trim(),uname:$("#un").value.trim(),links:[0,1,2].map(i=>$("#l"+i).value.trim()).filter(Boolean)});net(r);if(r.ok){S.user=r.d.user;S.edit=false;await loadAll()}else if(r.d&&r.d.error==="uname_taken"){toast("Этот юзернейм занят");return}else if(r.d&&r.d.error==="uname_bad"){toast("Юзернейм: 3–20 символов, a–z, 0–9, _");return}}
