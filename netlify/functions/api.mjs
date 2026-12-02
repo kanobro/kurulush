@@ -396,6 +396,14 @@ async function route(req) {
       return json({ ok: true });
     }
   }
+  if (p[0] === "admin" && p[1] === "stats" && m === "GET") {
+    if (!isPlat(me)) return err("forbidden", 403);
+    const now = Date.now(), users = (await list(U, "")).map((x) => x.v), sts = (await list(S, "")).map((x) => x.v);
+    const since = (d) => users.filter((u) => u.ts && now - u.ts <= d * DAY).length;
+    const pays = (await list(PAY, "p:")).map((x) => x.v), ok = pays.filter((x) => x.st === "approved");
+    const buys = { approved: ok.length, pending: pays.filter((x) => x.st === "pending").length, sum: +ok.reduce((s, x) => s + (Number(x.amount) || 0), 0).toFixed(2), pro: ok.filter((x) => x.kind === "pro").length, promo: ok.filter((x) => x.kind === "promo").length, d30: ok.filter((x) => (x.at || x.ts) && now - (x.at || x.ts) <= 30 * DAY).length };
+    return json({ users: users.length, d1: since(1), d7: since(7), d30: since(30), pro: users.filter(hasPro).length, banned: users.filter((u) => banInfo(u)).length, startups: sts.length, startups7: sts.filter((s) => s.ts && now - s.ts <= 7 * DAY).length, buys });
+  }
   if (p[0] === "reports" && m === "GET") {
     if (!isPlat(me)) return err("forbidden", 403);
     const rows = (await list(RP, "r:")).map((x) => x.v).sort((a, b) => b.ts - a.ts).slice(0, 100), out = [];
