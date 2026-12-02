@@ -11,7 +11,7 @@ const linkCap = (u) => (hasPro(u) ? 10 : 1);
 const priceOf = (kind, plan, i, pro) => kind === "pro" ? (plan === "year" ? 79 : 9.99) : +(PROMO[i][1] * (pro ? 0.8 : 1)).toFixed(2);
 const DAY = 86400000;
 const CATS = ["IT", "AI", "Разработка игр", "Торговля", "Недвижимость", "PR", "Графический дизайн", "Создание контента", "Репетиторство", "Машиностроение", "Доставка", "Розничная торговля", "Оптовая торговля", "Сервисное обслуживание", "Сельское хозяйство", "Спорт и фитнес", "Мода и одежда", "Другое"];
-const PAYT = ["bank", "card", "crypto", "cash", "other"];
+const PAYT = ["bank", "card", "qr", "crypto", "cash", "other"];
 const REPORTS = {
   "Незаконные товары и услуги": ["Оружие", "Наркотики, психоактивные вещества", "Подделка документов", "Вредоносное ПО, средства взлома", "Контрафактные товары", "Другие товары и услуги"],
   "Мошенничество": ["Выдача себя за другое лицо", "Ложные финансовые обещания", "Вредоносное ПО, фишинг", "Сомнительный продавец, товар"],
@@ -32,7 +32,7 @@ const pollView = (pl, uid) => {
   const opts = pl.opts.map((t, i) => { const vs = Object.values(votes).filter((v) => v.s.includes(i)); return { t, n: vs.length, names: pl.anon ? undefined : vs.map((v) => v.n).slice(0, 20) }; });
   return { q: pl.q, opts, total: Object.keys(votes).length, anon: pl.anon, multi: pl.multi, mine: (votes[uid] || { s: [] }).s };
 };
-const MEDIA_OK = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm"];
+const MEDIA_OK = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"];
 const UN_RE = /^[a-z0-9_]{3,20}$/;
 const st = (n) => (globalThis.__store ? globalThis.__store(n) : getStore({ name: n, consistency: "strong" }));
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json" } });
@@ -335,9 +335,24 @@ async function route(req) {
   }
 
   const memberSet = async () => new Set((await list(J, "u:" + me.id + ":")).filter((x) => x.v.st === "ok").map((x) => x.key.split(":")[2]));
+  // реквизиты: {t, v, img?}; наличные можно без текста; картинка — заранее загруженная через POST /payimg
+  const cleanPay = async (arr, sid, old) => {
+    const out = [];
+    for (const x of (Array.isArray(arr) ? arr : []).slice(0, 4)) {
+      const t0 = PAYT.includes(x && x.t) ? x.t : "other", v = clip(x && x.v, 150);
+      let img = null;
+      if (x && x.img) {
+        const meta = await M.get("qm/" + String(x.img), { type: "json" });
+        if (meta && meta.own === me.id && (!meta.sid || meta.sid === sid)) { img = String(x.img); if (meta.sid !== sid) await M.setJSON("qm/" + img, { ...meta, sid }); }
+      }
+      if (v || img || t0 === "cash") out.push(img ? { t: t0, v, img } : { t: t0, v });
+    }
+    for (const o of old || []) if (o.img && !out.some((x) => x.img === o.img)) { await M.delete("qb/" + o.img); await M.delete("qm/" + o.img); }
+    return out;
+  };
   const viewS = (s, mem) => {
     const base = s.own === me.id || mem.has(s.id) ? { ...s, hasPay: !!(s.pay && s.pay.length) } : { ...s, pay: undefined, chat: undefined, hasPay: !!(s.pay && s.pay.length) };
-    return { ...base, invs: (s.invs || []).filter((e) => s.own === me.id || e.st !== "rejected" || e.uid === me.id) };
+    return { ...base, invs: (s.invs || []).filter((e) => s.own === me.id || e.uid === me.id || e.st === "confirmed") };
   };
   // bp = у автора есть Pro (для значка в ленте)
   const withBp = async (arr) => { const ids = [...new Set(arr.map((x) => x.own))], pro = {}; await Promise.all(ids.map(async (id) => { const u = await U.get(id, { type: "json" }); pro[id] = !!(u && hasPro(u)); })); return arr.map((x) => ({ ...x, bp: pro[x.own] })); };
@@ -568,6 +583,12 @@ async function route(req) {
     }
   }
 
+  if (p[0] === "payimg" && m === "POST") {
+    const buf = Buffer.from(String(b.data || ""), "base64");
+    if (!buf.length || buf.length > 1024 * 1024) return err("size", 413);
+    const id = rid(); await M.set("qb/" + id, buf); await M.setJSON("qm/" + id, { own: me.id, sid: null, ts: Date.now() });
+    return json({ id });
+  }
   if (p[0] === "startups") {
     if (!p[1]) {
       if (m === "GET") { const mem1 = await memberSet(); return json({ startups: await withBp((await list(S, "")).map((x) => viewS(x.v, mem1)).sort((a, b) => b.ts - a.ts)) }); }
@@ -579,7 +600,8 @@ async function route(req) {
         const look = (Array.isArray(b.look) ? b.look : []).slice(0, 8).map((x) => clip(x, 30)).filter(Boolean);
         if (!title || !short || !clip(b.full, 2000) || !look.length || !CATS.includes(b.cat)) return err("fields");
         const s = { id: rid(), title, short, full: clip(b.full, 2000), look, by: me.name, ph: me.thumb || null, own: me.id, members: 0, promo: null, ts: Date.now(), cat: b.cat, city: clip(b.city, 40), links: (Array.isArray(b.links) ? b.links : []).slice(0, 10).map(cleanUrl).filter(Boolean).slice(0, linkCap(me)), media: [], chat: defChat(),
-          pay: (Array.isArray(b.pay) ? b.pay : []).slice(0, 4).map((x) => ({ t: PAYT.includes(x && x.t) ? x.t : "other", v: clip(x && x.v, 150) })).filter((x) => x.v) };
+          pay: [] };
+        s.pay = await cleanPay(b.pay, s.id, []);
         await S.setJSON(s.id, s);
         return json({ startup: s });
       }
@@ -591,9 +613,24 @@ async function route(req) {
       if (s.own !== me.id) return err("forbidden", 403);
       if (b.links !== undefined) s.links = (Array.isArray(b.links) ? b.links : []).slice(0, 10).map(cleanUrl).filter(Boolean).slice(0, Math.max(linkCap(me), (s.links || []).length)); // уже добавленные раньше ссылки не отнимаем
       // реквизиты для инвестиций можно добавить или изменить после публикации
-      if (b.pay !== undefined) s.pay = (Array.isArray(b.pay) ? b.pay : []).slice(0, 4).map((x) => ({ t: PAYT.includes(x && x.t) ? x.t : "other", v: clip(x && x.v, 150) })).filter((x) => x.v);
+      if (b.pay !== undefined) s.pay = await cleanPay(b.pay, sid, s.pay || []);
+      // редактирование проекта после публикации
+      if (b.title !== undefined) { const v = clip(b.title, 40); if (!v) return err("fields"); s.title = v; }
+      if (b.short !== undefined) { const v = clip(b.short, 80); if (!v) return err("fields"); s.short = v; }
+      if (b.full !== undefined) { const v = clip(b.full, 2000); if (!v) return err("fields"); s.full = v; }
+      if (b.look !== undefined) { const v = (Array.isArray(b.look) ? b.look : []).slice(0, 8).map((x) => clip(x, 30)).filter(Boolean); if (!v.length) return err("fields"); s.look = v; }
+      if (b.cat !== undefined) { if (!CATS.includes(b.cat)) return err("fields"); s.cat = b.cat; }
+      if (b.city !== undefined) s.city = clip(b.city, 40);
+      if (b.logo !== undefined) { const lg = String(b.logo || ""); s.logo = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(lg) && lg.length < 40000 ? lg : null; }
       await S.setJSON(sid, s);
       return json({ startup: s });
+    }
+    if (p[2] === "payimg" && p[3] && m === "GET") {
+      const ok = s.own === me.id || ((await J.get("u:" + me.id + ":" + sid, { type: "json" })) || {}).st === "ok";
+      if (!ok || !(s.pay || []).some((x) => x.img === p[3])) return err("forbidden", 403);
+      const data = await M.get("qb/" + p[3], { type: "arrayBuffer" });
+      if (!data) return err("notfound", 404);
+      return new Response(data, { headers: { "content-type": "image/jpeg", "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400" } });
     }
     if (p[2] === "invite" && m === "POST") {
       if (s.own !== me.id) return err("forbidden", 403);
@@ -632,7 +669,7 @@ async function route(req) {
       if (m === "POST" && !p[3]) {
         if (s.own !== me.id) return err("forbidden", 403);
         if ((s.media || []).length >= 8) return err("limit", 400);
-        const type = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm"].includes(b.type) ? b.type : null;
+        const type = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"].includes(b.type) ? b.type : null;
         if (!type) return err("type", 400);
         const buf = Buffer.from(String(b.data || ""), "base64");
         if (!buf.length || buf.length > 3 * 1024 * 1024) return err("size", 413);
@@ -655,7 +692,7 @@ async function route(req) {
         const list = s.media || [], i = list.findIndex((x) => x.id === p[3]);
         if (i < 0) return err("notfound", 404);
         if (b.first) { const [x] = list.splice(i, 1); list.unshift(x); s.media = list; await S.setJSON(sid, s); return json({ media: s.media }); }
-        const type = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm"].includes(b.type) ? b.type : null;
+        const type = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"].includes(b.type) ? b.type : null;
         if (!type) return err("type", 400);
         const buf = Buffer.from(String(b.data || ""), "base64");
         if (!buf.length || buf.length > 3 * 1024 * 1024) return err("size", 413);
@@ -723,7 +760,7 @@ async function route(req) {
         }
         return json({ ok: true });
       }
-      if (s.promo && s.promo.until > Date.now() && ["view", "click"].includes(b.type)) { s.promo[b.type === "view" ? "views" : "clicks"]++; await S.setJSON(sid, s); }
+      if (s.own !== me.id && s.promo && s.promo.until > Date.now() && ["view", "click"].includes(b.type)) { s.promo[b.type === "view" ? "views" : "clicks"]++; await S.setJSON(sid, s); }
       return json({ ok: true });
     }
   }
@@ -749,7 +786,7 @@ async function route(req) {
       const members = [];
       for (const id of ids) { const u = await U.get(id, { type: "json" }); if (u) members.push({ ...lite(u), owner: id === s.own, admin: (ch.admins || []).includes(id) }); }
       const pins = (ch.pins || []).map((k) => msgs.find((x) => x.k === k)).filter(Boolean);
-      return json({ title: s.title, meta: { desc: ch.desc, photo: ch.photo, perm: ch.perm, slow: ch.slow }, members, messages: msgs, pins, owner, admin, mute: !!(await K.get("mute:" + me.id + ":" + sid)) });
+      return json({ title: s.title, meta: { desc: ch.desc, photo: ch.photo, logo: s.logo || null, perm: ch.perm, slow: ch.slow }, members, messages: msgs, pins, owner, admin, mute: !!(await K.get("mute:" + me.id + ":" + sid)) });
     }
     if (sub === "messages" && m === "POST") {
       if (myLim) return limErr(myLim);
@@ -971,7 +1008,7 @@ async function route(req) {
         if (s0.own !== me.id && !mem2.has(s0.id)) continue;
         const msgs = await gMsgs(s0.id), seen = Number(await K.get("seen:" + me.id + ":" + s0.id)) || 0, muted = !!(await K.get("mute:" + me.id + ":" + s0.id));
         const fresh = msgs.filter((x) => x.ts > seen && x.from !== me.id && !x.sys), last = msgs[msgs.length - 1];
-        groups.push({ sid: s0.id, title: s0.title, photo: (s0.chat && s0.chat.photo) || null, last: last ? (last.text || (last.att ? last.att.name : "")).slice(0, 60) : "", ts: last ? last.ts : s0.ts, unread: muted ? 0 : fresh.length, mention: fresh.filter((x) => (x.mn || []).includes(me.id)).length, muted });
+        groups.push({ sid: s0.id, title: s0.title, photo: (s0.chat && s0.chat.photo) || s0.logo || null, last: last ? (last.text || (last.att ? last.att.name : "")).slice(0, 60) : "", ts: last ? last.ts : s0.ts, unread: muted ? 0 : fresh.length, mention: fresh.filter((x) => (x.mn || []).includes(me.id)).length, muted });
       }
       // фото и актуальное имя собеседника в личных чатах
       for (const r of rows) { if (!r.wid) continue; const pu = await U.get(r.wid, { type: "json" }); if (pu) { r.wph = pu.thumb || null; if (String(r.cid).startsWith("dm_")) r.title = pu.name; } }
