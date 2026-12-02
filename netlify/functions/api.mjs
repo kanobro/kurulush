@@ -76,19 +76,18 @@ async function mail(to, text) {
   const t = nm.createTransport({ host: process.env.SMTP_HOST || "smtp.gmail.com", port: +port, secure: port === "465", auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } });
   await t.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject: "Код подтверждения Kurulush", text });
 }
-// SMS-коды через Twilio Verify. Ключи — только в переменных Netlify: TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_VERIFY_SID
-const smsOn = () => !!(globalThis.__sms || (process.env.TWILIO_ACCOUNT_SID && process.env.TWILIO_AUTH_TOKEN && process.env.TWILIO_VERIFY_SID));
-const SMS_CC = String(process.env.SMS_PREFIXES || "996,7,998,992,993,994,374,995,375,380,90,971,86,82,49,44,1").split(",").map((x) => x.trim()).filter(Boolean);
-async function twilio(path, params) {
-  if (globalThis.__sms) return globalThis.__sms(path, params);
-  const sid = process.env.TWILIO_ACCOUNT_SID, tok = process.env.TWILIO_AUTH_TOKEN;
-  const r = await fetch("https://verify.twilio.com/v2/Services/" + process.env.TWILIO_VERIFY_SID + "/" + path, {
-    method: "POST",
-    headers: { authorization: "Basic " + Buffer.from(sid + ":" + tok).toString("base64"), "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams(params).toString(),
-  });
-  let d = {}; try { d = await r.json(); } catch {}
-  return { ok: r.ok, d };
+// SMS-коды через Firebase Phone Auth (Google). Код отправляет сам Firebase в браузере, сервер проверяет ID-токен у Google.
+// Переменные Netlify (публичные, не секрет): FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, FIREBASE_PROJECT_ID, FIREBASE_APP_ID
+const fbCfg = () => (process.env.FIREBASE_API_KEY && process.env.FIREBASE_PROJECT_ID ? { apiKey: process.env.FIREBASE_API_KEY, authDomain: process.env.FIREBASE_AUTH_DOMAIN || process.env.FIREBASE_PROJECT_ID + ".firebaseapp.com", projectId: process.env.FIREBASE_PROJECT_ID, appId: process.env.FIREBASE_APP_ID || undefined } : null);
+const smsOn = () => !!(globalThis.__fb || fbCfg());
+// номер телефона из ID-токена Firebase; проверку подписи и проекта делает сам Google (accounts:lookup с нашим API-ключом)
+async function fbPhone(idToken) {
+  if (globalThis.__fb) return globalThis.__fb(idToken);
+  const r = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=" + encodeURIComponent(process.env.FIREBASE_API_KEY), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ idToken }) });
+  if (!r.ok) return null;
+  const d = await r.json().catch(() => ({}));
+  const u = d.users && d.users[0];
+  return u && u.phoneNumber ? String(u.phoneNumber) : null;
 }
 async function googleVerify(cred) {
   if (globalThis.__google) return globalThis.__google(cred);
@@ -152,36 +151,16 @@ async function route(req) {
   const byContact = async (c) => { const id = await X.get(ckey(c)); return id ? await U.get(id, { type: "json" }) : null; };
   const codeErr = (r) => r === "wait" ? err("wait", 429) : r === "mail_unavailable" ? err("mail_unavailable", 501) : err("mail_failed", 502);
 
-  if (p[0] === "config" && m === "GET") return json({ google: process.env.GOOGLE_CLIENT_ID || null, sms: smsOn() });
-  if (p[0] === "auth" && p[1] === "sms" && m === "POST") {
+  if (p[0] === "config" && m === "GET") return json({ google: process.env.GOOGLE_CLIENT_ID || null, sms: smsOn(), firebase: fbCfg() });
+  if (p[0] === "auth" && p[1] === "sms" && p[2] === "verify" && m === "POST") {
     if (!smsOn()) return err("sms_unavailable", 501);
-    const dg = String(b.phone || "").replace(/\D/g, "");
-    if (dg.length < 8 || dg.length > 15 || !SMS_CC.some((c) => dg.startsWith(c))) return err("phone");
+    const ph = await fbPhone(String(b.idToken || "").slice(0, 4096));
+    if (!ph) return err("code", 401);
+    const dg = ph.replace(/\D/g, "");
+    if (dg.length < 8 || dg.length > 15) return err("phone");
     const phone = "+" + dg;
-    if (!p[2]) {
-      // отправка кода (только для регистрации нового номера)
-      if (await X.get(ckey(phone))) return err("exists", 409);
-      const now = Date.now(), ip = String(req.headers.get("x-nf-client-connection-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim();
-      const lim = async (key, n, win) => { const r = (await K.get(key, { type: "json" })) || { s: [] }; r.s = (r.s || []).filter((t) => now - t < win); if (r.s.length >= n) return false; r.s.push(now); await K.setJSON(key, r); return true; };
-      const rec = (await K.get("sms:" + dg, { type: "json" })) || {};
-      if (rec.ts && now - rec.ts < 30000) return err("wait", 429);
-      if (!(await lim("smsn:" + dg, 5, 3600000))) return err("wait", 429);
-      if (ip && !(await lim("smsip:" + ip, 10, 3600000))) return err("wait", 429);
-      if (!(await lim("smsday", Number(process.env.SMS_DAILY_LIMIT || 300), DAY))) return err("daily", 429);
-      const r = await twilio("Verifications", { To: phone, Channel: "sms", Locale: b.lang === "en" ? "en" : "ru" });
-      if (!r.ok) return err("sms_failed", 502);
-      await K.setJSON("sms:" + dg, { ts: now });
-      return json({ ok: true });
-    }
-    if (p[2] === "verify") {
-      if (await lock("sms:" + dg)) return err("locked", 429);
-      const code = String(b.code || "").trim();
-      if (!/^\d{4,10}$/.test(code)) return err("code", 401);
-      const r = await twilio("VerificationCheck", { To: phone, Code: code });
-      if (!r.ok || r.d.status !== "approved") { await lock("sms:" + dg, false); return err("code", 401); }
-      await lock("sms:" + dg, true);
-      return json({ ticket: signObj({ k: "t", c: phone, g: 0 }, 30 * 60000) });
-    }
+    if (await X.get(ckey(phone))) return err("exists", 409);
+    return json({ ticket: signObj({ k: "t", c: phone, g: 0 }, 30 * 60000), phone });
   }
   if (p[0] === "auth" && p[1] === "check" && m === "POST") {
     const c = clip(b.contact, 80);
