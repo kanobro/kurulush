@@ -472,10 +472,17 @@ function tabView(){
 // ---- редактор фото профиля: перетаскивание, масштаб, поворот, круглая обрезка ----
 function cropOpen(f){
   if(!f.type.startsWith("image/")){toast("Выберите изображение");return}
-  const r=new FileReader();r.onload=()=>{const im=new Image();im.onload=()=>{
-    // большие фото уменьшаем до 2000 px, чтобы редактор не тормозил
-    const k=Math.min(1,2000/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext("2d").drawImage(im,0,0,c.width,c.height);
-    S.crop={src:c.toDataURL("image/jpeg",.92),w:c.width,h:c.height,z:1,x:0,y:0};render()};im.onerror=()=>toast("Не удалось открыть фото");im.src=r.result};r.readAsDataURL(f);
+  const r=new FileReader();r.onload=()=>cropFromSrc(r.result,true);r.readAsDataURL(f);
+}
+// isNew: новое фото — его оригинал сохраняем на сервере, чтобы потом можно было отредактировать заново
+function cropFromSrc(src,isNew){const im=new Image();im.onload=()=>{
+    // большие фото уменьшаем до 1600 px, чтобы редактор не тормозил
+    const k=Math.min(1,1600/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=Math.round(im.width*k);c.height=Math.round(im.height*k);c.getContext("2d").drawImage(im,0,0,c.width,c.height);
+    S.crop={src:c.toDataURL("image/jpeg",.88),w:c.width,h:c.height,z:1,x:0,y:0,isNew};render()};im.onerror=()=>toast("Не удалось открыть фото");im.src=src}
+async function photoEdit(){
+  if(!S.user||!S.user.photo)return;S.sheet=null;render();
+  if(S.user.orig){toast("Загрузка…");try{const r=await fetch("/api/me/orig",{headers:{authorization:"Bearer "+TOK}});if(r.ok&&(r.headers.get("content-type")||"").startsWith("image/")){const b=await r.blob();const u=await new Promise(res=>{const fr=new FileReader();fr.onload=()=>res(fr.result);fr.readAsDataURL(b)});cropFromSrc(u,false);return}}catch(e){}}
+  cropFromSrc(S.user.photo,false);
 }
 const cropSz=()=>Math.min(window.innerWidth-40,360,window.innerHeight-260);
 function cropClamp(){const C=S.crop,s=cropSz(),k=s/Math.min(C.w,C.h)*C.z,mx=Math.max(0,(C.w*k-s)/2),my=Math.max(0,(C.h*k-s)/2);C.x=Math.max(-mx,Math.min(mx,C.x));C.y=Math.max(-my,Math.min(my,C.y))}
@@ -485,13 +492,13 @@ function cropView(){
   const s=cropSz();setTimeout(cropApply,0);
   return '<div class="crw" role="dialog" aria-label="Фото профиля"><h2>Фото профиля</h2><p class="mut">Перетащите и увеличьте фото, чтобы лицо было в круге</p><div class="crs" id="crs" style="width:'+s+'px;height:'+s+'px"><img id="cri" src="'+S.crop.src+'" alt="" draggable="false"><div class="crm"></div></div><div class="crc"><button data-a="cropz" data-d="0" aria-label="Уменьшить">−</button><input id="crz" type="range" min="1" max="5" step="0.01" value="'+S.crop.z+'" aria-label="Масштаб"><button data-a="cropz" data-d="1" aria-label="Увеличить">+</button><button class="crt" data-a="croprot" aria-label="Повернуть" title="Повернуть">⟳</button></div><div class="crb"><button class="btn w" data-a="cropx" style="background:transparent;color:#fff;border:1px solid rgba(255,255,255,.35)">Отмена</button><button class="btn" data-a="cropok" id="crok">Сохранить</button></div></div>';
 }
-async function cropRotate(){const C=S.crop;if(!C)return;const im=await new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.src=C.src});const c=document.createElement("canvas");c.width=im.height;c.height=im.width;const g=c.getContext("2d");g.translate(c.width/2,c.height/2);g.rotate(Math.PI/2);g.drawImage(im,-im.width/2,-im.height/2);S.crop={src:c.toDataURL("image/jpeg",.92),w:c.width,h:c.height,z:C.z,x:-C.y,y:C.x};render()}
+async function cropRotate(){const C=S.crop;if(!C)return;const im=await new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.src=C.src});const c=document.createElement("canvas");c.width=im.height;c.height=im.width;const g=c.getContext("2d");g.translate(c.width/2,c.height/2);g.rotate(Math.PI/2);g.drawImage(im,-im.width/2,-im.height/2);S.crop={src:c.toDataURL("image/jpeg",.88),w:c.width,h:c.height,z:C.z,x:-C.y,y:C.x,isNew:C.isNew};render()}
 async function cropSave(){
   const C=S.crop;if(!C)return;const b=$("#crok");if(b){b.disabled=true;b.textContent="Сохранение…"}
   cropClamp();const s=cropSz(),k=s/Math.min(C.w,C.h)*C.z,side=s/k,sx=C.w/2-(s/2+C.x)/k,sy=C.h/2-(s/2+C.y)/k;
   const im=await new Promise(r=>{const i=new Image();i.onload=()=>r(i);i.src=C.src});
   const out=(n,q)=>{const c=document.createElement("canvas");c.width=c.height=n;const g=c.getContext("2d");g.imageSmoothingQuality="high";g.drawImage(im,sx,sy,side,side,0,0,n,n);let u=c.toDataURL("image/jpeg",q);while(u.length>(n>100?140000:11000)&&q>.4){q-=.1;u=c.toDataURL("image/jpeg",q)}return u};
-  const r=await api("PUT","me",{photo:out(480,.85),thumb:out(64,.75)});
+  const r=await api("PUT","me",{photo:out(480,.85),thumb:out(64,.75),orig:C.isNew?C.src.split(",")[1]:undefined});
   if(r.ok){S.user=r.d.user;S.crop=null;await loadAll();render();toast("Фото обновлено")}else{if(b){b.disabled=false;b.textContent="Сохранить"}toast("Не удалось обновить фото")}
 }
 (()=>{const P=new Map();let st=null;
@@ -775,7 +782,7 @@ function sheet(){
   if(S.sheet==="invite"&&S.invite)b='<h2>Приглашение по ссылке</h2><p class="mut" style="margin-bottom:10px">Ссылка действует 24 часа. Человек, который по ней перейдёт, сразу войдёт в проект без заявки. Отправляйте её только тем, кому доверяете.</p><div class="in" style="word-break:break-all;user-select:all">'+esc(S.invite.url)+'</div><button class="btn" data-a="invcopy" style="margin-bottom:10px">Копировать ссылку</button>';
   if(S.sheet==="blk")b='<h2>Что сделать?</h2><button class="btn rd" data-a="blockask" data-id="'+esc(S.uview?S.uview.user.id:"")+'" style="margin-bottom:10px">Заблокировать</button><button class="btn" data-a="rpstart" style="margin-bottom:10px;background:transparent;border:1px solid var(--red);color:var(--red)">Заблокировать и пожаловаться</button>';
   if(S.sheet==="invadd")b='<h2>Отметить вложение</h2><p class="mut" style="margin-bottom:10px">Укажите инвестора по юзернейму и сумму, которую вы получили. Инвестор получит запрос на подтверждение, а в проекте появится запись «вложено».</p><input class="in" id="iv-u" placeholder="@юзернейм инвестора" autocapitalize="off"><div style="display:flex;gap:8px"><input class="in" id="iv-a" inputmode="decimal" placeholder="Сумма" style="margin:0 0 10px"><select class="in" id="iv-c" style="width:auto;margin:0 0 10px"><option>сом</option><option>USD</option><option>RUB</option><option>KZT</option><option>EUR</option></select></div><input class="in" id="iv-n" maxlength="200" placeholder="Комментарий (необязательно)"><p class="err" id="err"></p><button class="btn" data-a="invsave" style="margin-bottom:10px">Отметить</button>';
-  if(S.sheet==="photo")b='<h2>Фото профиля</h2><label class="btn" style="display:block;cursor:pointer;margin-bottom:10px"><input type="file" accept="image/*" id="phf" hidden>Выбрать новое фото</label>'+((S.user&&S.user.photo)?'<button class="btn rd" data-a="photodel">Удалить фото</button>':"");
+  if(S.sheet==="photo")b='<h2>Фото профиля</h2><label class="btn" style="display:block;cursor:pointer;margin-bottom:10px"><input type="file" accept="image/*" id="phf" hidden>Выбрать новое фото</label>'+((S.user&&S.user.photo)?'<button class="btn w" data-a="photoedit" style="margin-bottom:10px;border:1px solid var(--ln)">Редактировать текущее фото</button><button class="btn rd" data-a="photodel">Удалить фото</button>':"");
   if(S.sheet==="cc")b='<h2>Страна</h2><div class="grp" style="margin:0 0 10px;max-height:50vh;overflow:auto">'+COUNTRIES.map(c=>'<button class="row" data-a="ccpick" data-c="'+c[0]+'"><span>'+c[1]+' '+c[2]+'</span><span class="mut">'+c[3]+'</span></button>').join("")+'</div>';
   if(S.sheet==="acc")b='<h2>Аккаунт</h2><p>Имя: '+esc(u.name)+'</p><p>Вход: '+esc(u.contact||"")+'</p><p>Роль: '+esc(u.role||"")+'</p>';
   if(S.sheet==="lang")b=window.KL?KL.sheet():'<h2>Язык</h2><p>Русский</p>';
@@ -962,6 +969,7 @@ async function act(a,d){
   else if(a==="plinksave"){const r=await api("PUT","startups/"+S.plid,{links:[...Array(10).keys()].map(i=>(($("#pl"+i)||{}).value||"").trim()).filter(Boolean)});net(r);if(r.ok){S.sheet=null;await loadAll();T="Ссылки сохранены"}}
   else if(a==="photomenu")S.sheet="photo";
   else if(a==="cropx")S.crop=null;
+  else if(a==="photoedit"){await photoEdit();return}
   else if(a==="cropz"){cropZoom(S.crop.z*(d.d==="1"?1.25:0.8));return}
   else if(a==="croprot"){await cropRotate();return}
   else if(a==="cropok"){await cropSave();return}
