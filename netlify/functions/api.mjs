@@ -73,13 +73,13 @@ function verifyObj(tok) {
 }
 const sign = (uid) => signObj({ u: uid }, 30 * DAY);
 const verify = (tok) => { const d = verifyObj(tok); return d && d.u ? d.u : null; };
-async function mail(to, text) {
-  if (globalThis.__mail) return globalThis.__mail(to, text);
+async function mail(to, text, subject) {
+  if (globalThis.__mail) return globalThis.__mail(to, text, subject);
   if (!process.env.SMTP_USER || !process.env.SMTP_PASS) throw new Error("mail_unavailable");
   const nm = (await import("nodemailer")).default;
   const port = process.env.SMTP_PORT || "465";
   const t = nm.createTransport({ host: process.env.SMTP_HOST || "smtp.gmail.com", port: +port, secure: port === "465", auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS } });
-  await t.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject: "Код подтверждения Kurulush", text });
+  await t.sendMail({ from: process.env.SMTP_FROM || process.env.SMTP_USER, to, subject: subject || "Код подтверждения Kurulush", text });
 }
 // SMS-коды через Firebase Phone Auth (Google). Код отправляет сам Firebase в браузере, сервер проверяет ID-токен у Google.
 // Переменные Netlify (публичные, не секрет): FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, FIREBASE_PROJECT_ID, FIREBASE_APP_ID
@@ -127,6 +127,13 @@ async function route(req) {
   let b = {};
   if (m === "POST" || m === "PUT") { try { b = await req.json(); } catch {} }
   const U = st("users"), X = st("contacts"), UN = st("unames"), K = st("codes"), M = st("media"), S = st("startups"), J = st("joins"), C = st("chats"), I = st("chatidx"), F = st("follows"), BL = st("blocks"), AN = st("stats"), INV = st("invites"), RP = st("reports"), PAY = st("payments");
+  const NT = st("notifs");
+  // уведомления: {k: вид, n: имя, t: проект, a: сумма/что, sid}; текст собирает клиент (переводится)
+  const notify = async (uid, k, d, mailText) => {
+    if (!uid) return;
+    try { await NT.setJSON(uid + ":" + String(Date.now()).padStart(13, "0") + ":" + rid(), { k, ...d, ts: Date.now() }); } catch {}
+    if (mailText) { try { const u = await U.get(uid, { type: "json" }); if (u && isMail(u.contact)) await mail(u.contact, mailText + "\n\nОткройте Kurulush: https://kurulush.netlify.app", "Kurulush: " + mailText.slice(0, 60)); } catch {} }
+  };
   const blockedEither = async (a1, b1) => !!(await BL.get("b:" + a1 + ":" + b1)) || !!(await BL.get("b:" + b1 + ":" + a1));
 
   const trust = (u, dev) => { const h = sha(dev || ""); if (dev && !(u.devs || []).includes(h)) u.devs = [...(u.devs || []), h].slice(-5); };
@@ -455,6 +462,7 @@ async function route(req) {
         row.st = "approved";
       } else { row.st = "rejected"; row.reason = clip(b.reason, 200); }
       row.by = me.id; row.at = Date.now();
+      await notify(row.uid, row.st === "approved" ? "payok" : "payno", { a: row.kind === "pro" ? (row.plan === "year" ? "Pro на год" : "Pro на месяц") : "Продвижение", t: row.title || "" }, row.st === "approved" ? "Оплата подтверждена: " + (row.kind === "pro" ? "подписка Pro включена" : "продвижение включено") + "." : null);
       await PAY.setJSON(rec.key, row);
       return json({ ok: true });
     }
@@ -583,6 +591,18 @@ async function route(req) {
     }
   }
 
+  if (p[0] === "notifs" && m === "GET") {
+    const own = (await list(NT, me.id + ":")).map((x) => ({ ...x.v, id: x.key })), all = (await list(NT, "all:")).map((x) => ({ ...x.v, id: x.key }));
+    const items = [...own, ...all].sort((a, b) => b.ts - a.ts).slice(0, 60);
+    return json({ items, seen: Number(await K.get("nseen:" + me.id)) || 0 });
+  }
+  if (p[0] === "notifs" && p[1] === "seen" && m === "POST") { await K.set("nseen:" + me.id, String(Date.now())); return json({ ok: true }); }
+  if (p[0] === "announce" && m === "POST") {
+    if (!isPlat(me)) return err("forbidden", 403);
+    const text = clip(b.text, 500); if (!text) return err("text");
+    await NT.setJSON("all:" + String(Date.now()).padStart(13, "0") + ":" + rid(), { k: "news", text, ts: Date.now() });
+    return json({ ok: true });
+  }
   if (p[0] === "payimg" && m === "POST") {
     const buf = Buffer.from(String(b.data || ""), "base64");
     if (!buf.length || buf.length > 1024 * 1024) return err("size", 413);
@@ -650,6 +670,7 @@ async function route(req) {
         if ((s.invs || []).length >= 100) return err("limit");
         const e = { id: rid(), uid: iu.id, name: iu.name, uname: iu.uname || null, amount: Math.round(amount * 100) / 100, cur, note: clip(b.note, 200), st: "pending", ts: Date.now() };
         s.invs = [...(s.invs || []), e]; await S.setJSON(sid, s);
+        await notify(iu.id, "inv", { n: me.name, t: s.title, a: e.amount + " " + cur, sid }, me.name + " отметил(а), что вы вложили " + e.amount + " " + cur + " в проект «" + s.title + "». Подтвердите или отклоните запись в приложении: Мои стартапы → Подтвердить вложения.");
         return json({ invs: s.invs });
       }
       if (m === "POST" && p[3] && (p[4] === "confirm" || p[4] === "reject")) {
@@ -657,6 +678,7 @@ async function route(req) {
         if (!e) return err("notfound", 404);
         if (e.uid !== me.id) return err("forbidden", 403);
         e.st = p[4] === "confirm" ? "confirmed" : "rejected"; await S.setJSON(sid, s);
+        await notify(s.own, e.st === "confirmed" ? "invok" : "invno", { n: me.name, t: s.title, a: e.amount + " " + e.cur, sid });
         return json({ ok: true });
       }
       if (m === "DELETE" && p[3]) {
@@ -715,7 +737,7 @@ async function route(req) {
       if (s.own === me.id) return err("own");
       if (await blockedEither(s.own, me.id)) return err("blocked", 403);
       const rec = await J.get("u:" + me.id + ":" + sid, { type: "json" });
-      if (!rec) { const v = { st: "pending", ts: Date.now() }; await J.setJSON("u:" + me.id + ":" + sid, v); await J.setJSON("s:" + sid + ":" + me.id, v); }
+      if (!rec) { const v = { st: "pending", ts: Date.now() }; await J.setJSON("u:" + me.id + ":" + sid, v); await J.setJSON("s:" + sid + ":" + me.id, v); await notify(s.own, "req", { n: me.name, t: s.title, sid }); }
       return json({ status: rec ? rec.st : "pending" });
     }
     if (p[2] === "join" && m === "DELETE") {
@@ -730,6 +752,7 @@ async function route(req) {
       const v = { ...rec, st: p[4] === "accept" ? "ok" : "no" };
       await J.setJSON("s:" + sid + ":" + p[3], v); await J.setJSON("u:" + p[3] + ":" + sid, v);
       if (v.st === "ok") { s.members = (s.members || 0) + 1; await S.setJSON(sid, s); }
+      await notify(p[3], v.st === "ok" ? "reqok" : "reqno", { t: s.title, sid }, v.st === "ok" ? "Вас приняли в проект «" + s.title + "». Теперь вам доступен чат проекта." : null);
       return json({ ok: true, startup: s });
     }
     if (p[2] === "promo" && m === "POST" && process.env.DEMO_PAYMENTS === "1") {
