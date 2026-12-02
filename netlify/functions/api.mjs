@@ -104,7 +104,7 @@ async function list(store, prefix) {
   const { blobs } = await store.list({ prefix });
   return (await Promise.all(blobs.map(async (b) => ({ key: b.key, v: await store.get(b.key, { type: "json" }) })))).filter((x) => x.v);
 }
-const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: u.photo || null, thumb: u.thumb || null, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [] });
+const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: u.photo || null, thumb: u.thumb || null, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [], orig: !!(u.orig && u.photo) });
 const pubUser = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, about: u.about || "", photo: u.photo || null, links: u.links || [], pro: hasPro(u), pins: hasPro(u) ? u.pins || [] : [] });
 const lite = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, thumb: u.thumb || null, pro: hasPro(u) });
 const cleanUrl = (x) => {
@@ -244,6 +244,11 @@ async function route(req) {
   { const bi = !isPlat(me) && banInfo(me); if (bi) return banErr(bi); }
 
   // закреплённые проекты в профиле (Pro): до 3 своих стартапов, порядок = порядок в массиве
+  if (p[0] === "me" && p[1] === "orig" && m === "GET") {
+    const data = me.orig ? await M.get("uo/" + me.id, { type: "arrayBuffer" }) : null;
+    if (!data) return err("notfound", 404);
+    return new Response(data, { headers: { "content-type": "image/jpeg", "cache-control": "private, no-store", "x-content-type-options": "nosniff" } });
+  }
   if (p[0] === "me" && p[1] === "pins" && m === "PUT") {
     if (!hasPro(me)) return err("pro_required", 402);
     const mine = new Set((await list(S, "")).filter((x) => x.v.own === me.id).map((x) => x.v.id));
@@ -268,6 +273,9 @@ async function route(req) {
       if (b.role !== undefined && clip(b.role, 30)) me.role = clip(b.role, 30);
       if (b.about !== undefined) me.about = clip(b.about, 300);
       if (b.photo !== undefined) { me.photo = b.photo && String(b.photo).length < 150000 ? b.photo : null; me.thumb = me.photo && b.thumb && String(b.thumb).length < 12000 ? b.thumb : null; }
+      // оригинал фото профиля (для повторного редактирования): хранится отдельно, видит только владелец
+      if (b.photo !== undefined && !me.photo) { await M.delete("uo/" + me.id); me.orig = false; }
+      else if (me.photo && b.orig) { const ob = Buffer.from(String(b.orig), "base64"); if (ob.length && ob.length <= 3 * 1024 * 1024) { await M.set("uo/" + me.id, ob); me.orig = true; } }
       if (b.links !== undefined) me.links = (Array.isArray(b.links) ? b.links : []).slice(0, 3).map(cleanUrl).filter(Boolean);
       await U.setJSON(me.id, me);
       for (const { v } of await list(S, "")) if (v.own === me.id) { v.by = me.name; v.ph = me.thumb || null; await S.setJSON(v.id, v); }
@@ -279,6 +287,7 @@ async function route(req) {
       for (const { key } of await list(I, me.id + ":")) await I.delete(key);
       for (const { key } of await list(F, "g:" + me.id + ":")) { await F.delete(key); await F.delete("f:" + key.split(":")[2] + ":" + me.id); }
       for (const { key } of await list(F, "f:" + me.id + ":")) { await F.delete(key); await F.delete("g:" + key.split(":")[2] + ":" + me.id); }
+      await M.delete("uo/" + me.id);
       await X.delete(ckey(me.contact)); if (me.uname) await UN.delete(me.uname); await U.delete(me.id);
       return json({ ok: true });
     }
