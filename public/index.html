@@ -351,9 +351,9 @@ function authView(){
   const A=S.auth,E='<p class="err" id="err">'+esc(A.err||"")+'</p>',cc=COUNTRIES.find(x=>x[0]===A.cc)||COUNTRIES[0];
   const W=b=>'<div class="ct" style="display:flex;flex-direction:column;justify-content:center;padding:24px 20px">'+b+'</div>';
   const back='<button class="lnk" data-a="aback">‹ Назад</button>';
-  if(A.screen==="phone")return W('<h1 style="margin-bottom:6px">Номер телефона</h1><p class="mut" style="margin-bottom:16px">Выберите страну и введите номер</p><div style="display:flex;gap:8px"><button class="in cc" data-a="ccopen" style="margin:0 0 10px">'+cc[1]+' '+cc[3]+' ▾</button><input class="in" id="ph" inputmode="tel" placeholder="700 123 456" autocomplete="tel-national" style="margin:0 0 10px"></div>'+E+'<button class="btn" data-a="phonego">Продолжить</button><p class="mut" style="margin-top:10px;font-size:13px">Номер пока не подтверждается по SMS. Вход защищён паролем.</p>'+back);
+  if(A.screen==="phone")return W('<h1 style="margin-bottom:6px">Номер телефона</h1><p class="mut" style="margin-bottom:16px">Выберите страну и введите номер</p><div style="display:flex;gap:8px"><button class="in cc" data-a="ccopen" style="margin:0 0 10px">'+cc[1]+' '+cc[3]+' ▾</button><input class="in" id="ph" inputmode="tel" placeholder="700 123 456" autocomplete="tel-national" style="margin:0 0 10px"></div>'+E+'<button class="btn" data-a="phonego">Продолжить</button><p class="mut" style="margin-top:10px;font-size:13px">'+(CFG.sms?"Для нового аккаунта пришлём код в SMS. Вход защищён паролем.":"Номер пока не подтверждается по SMS. Вход защищён паролем.")+'</p>'+back);
   if(A.screen==="pass")return W('<h1 style="margin-bottom:6px">Вход</h1><p class="mut" style="margin-bottom:16px">'+esc(A.contact)+'</p><input class="in" id="pw" type="password" placeholder="Пароль" autocomplete="current-password">'+E+'<button class="btn" data-a="plogin">Войти</button>'+(A.kind==="email"?'<button class="lnk" data-a="sendcode">Войти по коду из письма</button>':"")+back);
-  if(A.screen==="code")return W('<h1 style="margin-bottom:6px">Код из письма</h1><p class="mut" style="margin-bottom:16px">Мы отправили 6 цифр на '+esc(A.contact)+(A.purpose==="loginv"?". Вы входите с нового устройства.":"")+'</p><input class="in" id="cd" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code">'+E+'<button class="btn" data-a="codego">Подтвердить</button><button class="lnk" data-a="resend">Отправить код снова</button>'+back);
+  if(A.screen==="code")return W('<h1 style="margin-bottom:6px">'+(A.purpose==="sreg"?"Код из SMS":"Код из письма")+'</h1><p class="mut" style="margin-bottom:16px">Мы отправили 6 цифр на '+esc(A.contact)+(A.purpose==="loginv"?". Вы входите с нового устройства.":"")+'</p><input class="in" id="cd" inputmode="numeric" maxlength="6" placeholder="000000" autocomplete="one-time-code">'+E+'<button class="btn" data-a="codego">Подтвердить</button><button class="lnk" data-a="resend">Отправить код снова</button>'+back);
   if(A.screen==="newacc")return W('<h1 style="margin-bottom:6px">Создайте аккаунт</h1><p class="mut" style="margin-bottom:16px">'+esc(A.contact||(A.kind==="telegram"?"Telegram":"Google"))+'</p><input class="in" id="nm" maxlength="40" placeholder="Ваше имя (оно должно быть уникальным)" value="'+esc(A.gname||"")+'" autocomplete="nickname">'+(A.g?"":'<input class="in" id="pw" type="password" placeholder="Придумайте пароль (от 6 символов)" autocomplete="new-password">')+E+'<button class="btn" data-a="regnext">Продолжить</button>'+back);
   return '<div class="ct" style="display:flex;flex-direction:column;padding:16px 20px 24px">'+(window.KL?KL.sw():'')+'<div style="margin-top:6vh"><div class="ic">KU</div><h1 style="text-align:center">Kurulush</h1><p class="mut" style="text-align:center;margin:8px 0 20px">Идеи находят команду и деньги</p></div><div><input class="in" id="ct" type="email" placeholder="Электронная почта" autocomplete="email" value="'+esc(A.contact||"")+'">'+E+'<button class="btn" data-a="estart">Продолжить</button></div><div class="alt" style="margin-top:auto;padding-top:28px;display:flex;flex-direction:column;gap:12px"><p class="or"><span>или</span></p>'+(TG?'<button class="btn w sb" data-a="tglogin">'+TG_SVG+'<span>Продолжить через Telegram</span><i></i></button>':'<div id="gslot"><button class="btn w sb" data-a="google">'+G_SVG+'<span>Продолжить с Google</span><i></i></button></div>')+'<button class="btn w sb" data-a="ph">'+P_SVG+'<span>По номеру телефона</span><i></i></button></div></div>';
 }
@@ -678,6 +678,7 @@ function startsOwn(){return S.startups.filter(isMine).length}
 async function act(a,d){
   const err=t=>{const el=$("#err");if(el)el.textContent=t};
   const net=r=>{if(r.status===0)toast("Нет связи с сервером")};
+  const smsErr=r=>r.status===0?"Нет связи с сервером":r.status===409?"Такой аккаунт уже есть. Войдите":r.d&&r.d.error==="daily"?"SMS временно недоступны, попробуйте позже или войдите по почте":r.status===429?"Подождите 30 секунд и попробуйте снова":r.d&&r.d.error==="phone"?"Этот номер пока не поддерживается":"Не удалось отправить SMS";
   const mailErr=r=>r.ok?"":r.status===429?"Подождите 30 секунд и попробуйте снова":r.status===501?"Отправка писем пока не настроена":r.status===409?"Такой аккаунт уже есть":"Не удалось отправить письмо";
   if(S.step==="auth"||S.step==="role")S.auth.err="";
   const reset=()=>{S.nav=[];S.sheet=null;S.chat=null;S.chatsv=false;S.priv=false;S.cf=null;S.bf=null;S.paywall=false;S.party=null;S.psheet=null};
@@ -700,19 +701,22 @@ async function act(a,d){
   else if(a==="phonego"){const dg=$("#ph").value.replace(/\D/g,"").replace(/^0+/,""),cc=COUNTRIES.find(x=>x[0]===S.auth.cc),full=cc[3].slice(1)+dg;
     if(dg.length<6||full.length>15)return err("Проверьте номер телефона");
     const c="+"+full,r=await api("POST","auth/check",{contact:c});if(!r.ok){net(r);return err("Нет связи с сервером")}
-    Object.assign(S.auth,{contact:c,kind:"phone",g:false,gname:"",ticket:null,screen:r.d.exists?"pass":"newacc"})}
+    Object.assign(S.auth,{contact:c,kind:"phone",g:false,gname:"",ticket:null,screen:r.d.exists?"pass":"newacc"});
+    if(!r.d.exists&&CFG.sms){const s=await api("POST","auth/sms",{phone:c,lang:window.KL?KL.lang():"ru"});if(!s.ok){S.auth.screen="phone";return err(smsErr(s))}Object.assign(S.auth,{screen:"code",purpose:"sreg"})}}
   else if(a==="plogin"){const pw=$("#pw").value;if(!pw)return err("Введите пароль");
     const r=await api("POST","login",{contact:S.auth.contact,password:pw,device:DEV});
     if(r.ok)await finishLogin(r.d,false);
     else if(r.status===403&&r.d.error==="verify"){S.auth.pw=pw;S.auth.screen="code";S.auth.purpose="loginv"}
     else{net(r);return err(r.status===429?"Слишком много попыток. Подождите 15 минут":r.status===501?"Отправка писем пока не настроена":"Неверные данные для входа")}}
   else if(a==="sendcode"){const r=await api("POST","auth/code",{email:S.auth.contact,purpose:"login"});const m=mailErr(r);if(m)return err(m);S.auth.screen="code";S.auth.purpose="loginc"}
+  else if(a==="resend"&&S.auth.purpose==="sreg"){const s=await api("POST","auth/sms",{phone:S.auth.contact,lang:window.KL?KL.lang():"ru"});if(!s.ok)return err(smsErr(s));toast("Код отправлен");return}
   else if(a==="resend"){const A=S.auth,r=A.purpose==="loginv"?await api("POST","login",{contact:A.contact,password:A.pw,device:DEV}):await api("POST","auth/code",{email:A.contact,purpose:A.purpose==="reg"?"reg":"login"});
     if(r.status===429||(r.d&&r.d.error==="wait"))return err("Подождите 30 секунд и попробуйте снова");
     if(r.ok||r.status===403)toast("Код отправлен");else{const m=mailErr(r);return err(m||"Не удалось отправить")};return}
   else if(a==="codego"){const A=S.auth,cd=$("#cd").value.trim();if(!/^\d{6}$/.test(cd))return err("Введите 6 цифр");
     const bad=r=>{net(r);return err(r.status===429?"Слишком много попыток. Подождите 15 минут":"Неверный или просроченный код")};
     if(A.purpose==="reg"){const r=await api("POST","auth/verify",{email:A.contact,code:cd});if(!r.ok)return bad(r);Object.assign(A,{ticket:r.d.ticket,g:false,gname:"",screen:"newacc"})}
+    else if(A.purpose==="sreg"){const r=await api("POST","auth/sms/verify",{phone:A.contact,code:cd});if(!r.ok)return bad(r);Object.assign(A,{ticket:r.d.ticket,g:false,gname:"",screen:"newacc"})}
     else if(A.purpose==="loginv"){const r=await api("POST","login/verify",{contact:A.contact,password:A.pw,code:cd,device:DEV});if(!r.ok)return bad(r);await finishLogin(r.d,false)}
     else{const r=await api("POST","login/code",{email:A.contact,code:cd,device:DEV});if(!r.ok)return bad(r);await finishLogin(r.d,false)}}
   else if(a==="regnext"){const A=S.auth,n=$("#nm").value.trim(),pw=A.g?"":$("#pw").value;
