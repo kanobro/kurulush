@@ -427,7 +427,8 @@ async function route(req) {
     else if (f === "pro") users = users.filter(hasPro);
     else if (f === "banned") users = users.filter((u) => banInfo(u));
     users.sort((a, b) => (b.ts || 0) - (a.ts || 0));
-    return json({ users: users.slice(0, 500).map((u) => ({ ...lite(u), ts: u.ts || null, ban: banInfo(u), plat: isPlat(u), proInfo: hasPro(u) ? { plan: u.pro, until: u.proUntil || null } : null })) });
+    const via = (u) => (String(u.contact || "").startsWith("tg:") ? "telegram" : isMail(u.contact) ? (u.pw ? "email" : "google") : "phone");
+    return json({ users: users.slice(0, 500).map((u) => ({ ...lite(u), ts: u.ts || null, via: via(u), ban: banInfo(u), plat: isPlat(u), proInfo: hasPro(u) ? { plan: u.pro, until: u.proUntil || null } : null })) });
   }
   if (p[0] === "admin" && p[1] === "stats" && m === "GET") {
     if (!isPlat(me)) return err("forbidden", 403);
