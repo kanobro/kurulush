@@ -396,6 +396,16 @@ async function route(req) {
       return json({ ok: true });
     }
   }
+  if (p[0] === "admin" && p[1] === "users" && m === "GET") {
+    if (!isPlat(me)) return err("forbidden", 403);
+    const f = String(new URL(req.url).searchParams.get("f") || "all"), now = Date.now(), days = { d1: 1, d7: 7, d30: 30 }[f];
+    let users = (await list(U, "")).map((x) => x.v);
+    if (days) users = users.filter((u) => u.ts && now - u.ts <= days * DAY);
+    else if (f === "pro") users = users.filter(hasPro);
+    else if (f === "banned") users = users.filter((u) => banInfo(u));
+    users.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    return json({ users: users.slice(0, 500).map((u) => ({ ...lite(u), ts: u.ts || null, ban: banInfo(u) })) });
+  }
   if (p[0] === "admin" && p[1] === "stats" && m === "GET") {
     if (!isPlat(me)) return err("forbidden", 403);
     const now = Date.now(), users = (await list(U, "")).map((x) => x.v), sts = (await list(S, "")).map((x) => x.v);
