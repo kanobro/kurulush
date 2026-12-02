@@ -261,6 +261,18 @@ const A_SVG='<svg viewBox="0 0 24 24" width="22" height="22" fill="#fff" aria-la
 const P_SVG='<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-label="Телефон"><path d="M6.62 10.79c1.44 2.83 3.76 5.14 6.59 6.59l2.2-2.2c.27-.27.67-.36 1.02-.24 1.12.37 2.33.57 3.57.57.55 0 1 .45 1 1V20c0 .55-.45 1-1 1-9.39 0-17-7.61-17-17 0-.55.45-1 1-1h3.5c.55 0 1 .45 1 1 0 1.25.2 2.45.57 3.57.11.35.03.74-.25 1.02l-2.2 2.2z"/></svg>';
 const TG_SVG='<svg viewBox="0 0 24 24" width="22" height="22" aria-label="Telegram"><circle cx="12" cy="12" r="12" fill="#2AABEE"/><path fill="#fff" d="M5.4 11.8l11.6-4.5c.5-.2 1 .1.8.9l-2 9.3c-.1.6-.5.8-1 .5l-3-2.2-1.5 1.4c-.2.2-.3.3-.6.3l.2-3.1 5.6-5c.2-.2 0-.3-.4-.1l-6.9 4.3-3-.9c-.6-.2-.6-.6.2-.9z"/></svg>';
 let CFG={google:null},GIS=false,DEV="";
+/* SMS-код при регистрации по номеру: Firebase Phone Auth (Google). SDK грузится только когда нужен, проверка «я не робот» невидимая */
+let FBC=null,FBV=null;
+async function fbLoad(){if(window.firebase&&firebase.auth)return;const add=src=>new Promise((res,rej)=>{const s=document.createElement("script");s.src=src;s.onload=res;s.onerror=rej;document.head.appendChild(s)});await add("https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js");await add("https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js")}
+async function fbSend(phone){
+  await fbLoad();if(!firebase.apps.length)firebase.initializeApp(CFG.firebase);
+  const au=firebase.auth();au.languageCode=window.KL&&KL.lang()==="en"?"en":"ru";
+  let box=document.getElementById("rcp");if(!box){box=document.createElement("div");box.id="rcp";document.body.appendChild(box)}
+  if(FBV){try{FBV.clear()}catch(e){}box.innerHTML=""}
+  FBV=new firebase.auth.RecaptchaVerifier(box,{size:"invisible"});
+  FBC=await au.signInWithPhoneNumber(phone,FBV);
+}
+const fbErr=e=>{const c=String((e&&e.code)||"");return c.includes("invalid-phone")?"Проверьте номер телефона":c.includes("too-many")?"Слишком много попыток. Подождите 15 минут":c.includes("quota")||c.includes("operation-not-allowed")?"SMS временно недоступны, попробуйте позже или войдите по почте":c.includes("invalid-verification-code")||c.includes("code-expired")?"Неверный или просроченный код":c.includes("network")?"Нет связи с сервером":"Не удалось отправить SMS"};
 /* Telegram Mini App: тот же сайт, открытый внутри Telegram. SDK грузится только там, обычный браузер его не качает */
 let TG=null;
 const IN_TG=(()=>{try{return /tgWebApp(Data|Platform)=/.test(location.hash)||!!sessionStorage.getItem("__telegram__initParams")||!!window.TelegramWebviewProxy}catch(e){return false}})();
@@ -678,7 +690,6 @@ function startsOwn(){return S.startups.filter(isMine).length}
 async function act(a,d){
   const err=t=>{const el=$("#err");if(el)el.textContent=t};
   const net=r=>{if(r.status===0)toast("Нет связи с сервером")};
-  const smsErr=r=>r.status===0?"Нет связи с сервером":r.status===409?"Такой аккаунт уже есть. Войдите":r.d&&r.d.error==="daily"?"SMS временно недоступны, попробуйте позже или войдите по почте":r.status===429?"Подождите 30 секунд и попробуйте снова":r.d&&r.d.error==="phone"?"Этот номер пока не поддерживается":"Не удалось отправить SMS";
   const mailErr=r=>r.ok?"":r.status===429?"Подождите 30 секунд и попробуйте снова":r.status===501?"Отправка писем пока не настроена":r.status===409?"Такой аккаунт уже есть":"Не удалось отправить письмо";
   if(S.step==="auth"||S.step==="role")S.auth.err="";
   const reset=()=>{S.nav=[];S.sheet=null;S.chat=null;S.chatsv=false;S.priv=false;S.cf=null;S.bf=null;S.paywall=false;S.party=null;S.psheet=null};
@@ -702,21 +713,24 @@ async function act(a,d){
     if(dg.length<6||full.length>15)return err("Проверьте номер телефона");
     const c="+"+full,r=await api("POST","auth/check",{contact:c});if(!r.ok){net(r);return err("Нет связи с сервером")}
     Object.assign(S.auth,{contact:c,kind:"phone",g:false,gname:"",ticket:null,screen:r.d.exists?"pass":"newacc"});
-    if(!r.d.exists&&CFG.sms){const s=await api("POST","auth/sms",{phone:c,lang:window.KL?KL.lang():"ru"});if(!s.ok){S.auth.screen="phone";return err(smsErr(s))}Object.assign(S.auth,{screen:"code",purpose:"sreg"})}}
+    if(!r.d.exists&&CFG.sms&&CFG.firebase){try{await fbSend(c)}catch(e){S.auth.screen="phone";return err(fbErr(e))}Object.assign(S.auth,{screen:"code",purpose:"sreg"})}}
   else if(a==="plogin"){const pw=$("#pw").value;if(!pw)return err("Введите пароль");
     const r=await api("POST","login",{contact:S.auth.contact,password:pw,device:DEV});
     if(r.ok)await finishLogin(r.d,false);
     else if(r.status===403&&r.d.error==="verify"){S.auth.pw=pw;S.auth.screen="code";S.auth.purpose="loginv"}
     else{net(r);return err(r.status===429?"Слишком много попыток. Подождите 15 минут":r.status===501?"Отправка писем пока не настроена":"Неверные данные для входа")}}
   else if(a==="sendcode"){const r=await api("POST","auth/code",{email:S.auth.contact,purpose:"login"});const m=mailErr(r);if(m)return err(m);S.auth.screen="code";S.auth.purpose="loginc"}
-  else if(a==="resend"&&S.auth.purpose==="sreg"){const s=await api("POST","auth/sms",{phone:S.auth.contact,lang:window.KL?KL.lang():"ru"});if(!s.ok)return err(smsErr(s));toast("Код отправлен");return}
+  else if(a==="resend"&&S.auth.purpose==="sreg"){try{await fbSend(S.auth.contact)}catch(e){return err(fbErr(e))}toast("Код отправлен");return}
   else if(a==="resend"){const A=S.auth,r=A.purpose==="loginv"?await api("POST","login",{contact:A.contact,password:A.pw,device:DEV}):await api("POST","auth/code",{email:A.contact,purpose:A.purpose==="reg"?"reg":"login"});
     if(r.status===429||(r.d&&r.d.error==="wait"))return err("Подождите 30 секунд и попробуйте снова");
     if(r.ok||r.status===403)toast("Код отправлен");else{const m=mailErr(r);return err(m||"Не удалось отправить")};return}
   else if(a==="codego"){const A=S.auth,cd=$("#cd").value.trim();if(!/^\d{6}$/.test(cd))return err("Введите 6 цифр");
     const bad=r=>{net(r);return err(r.status===429?"Слишком много попыток. Подождите 15 минут":"Неверный или просроченный код")};
     if(A.purpose==="reg"){const r=await api("POST","auth/verify",{email:A.contact,code:cd});if(!r.ok)return bad(r);Object.assign(A,{ticket:r.d.ticket,g:false,gname:"",screen:"newacc"})}
-    else if(A.purpose==="sreg"){const r=await api("POST","auth/sms/verify",{phone:A.contact,code:cd});if(!r.ok)return bad(r);Object.assign(A,{ticket:r.d.ticket,g:false,gname:"",screen:"newacc"})}
+    else if(A.purpose==="sreg"){let tok;try{const cr=await FBC.confirm(cd);tok=await cr.user.getIdToken()}catch(e){return err(fbErr(e))}
+      const r=await api("POST","auth/sms/verify",{idToken:tok});try{firebase.auth().signOut()}catch(e){}
+      if(!r.ok){net(r);return err(r.status===409?"Такой аккаунт уже есть. Войдите":"Неверный или просроченный код")}
+      Object.assign(A,{ticket:r.d.ticket,contact:r.d.phone||A.contact,g:false,gname:"",screen:"newacc"})}
     else if(A.purpose==="loginv"){const r=await api("POST","login/verify",{contact:A.contact,password:A.pw,code:cd,device:DEV});if(!r.ok)return bad(r);await finishLogin(r.d,false)}
     else{const r=await api("POST","login/code",{email:A.contact,code:cd,device:DEV});if(!r.ok)return bad(r);await finishLogin(r.d,false)}}
   else if(a==="regnext"){const A=S.auth,n=$("#nm").value.trim(),pw=A.g?"":$("#pw").value;
