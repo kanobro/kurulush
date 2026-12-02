@@ -6,6 +6,8 @@ export const config = { path: "/api/*" };
 const ROLES = ["Инвестор", "Бизнесмен", "Стартапер", "Сотрудник", "Студент", "Другое"];
 const PROMO = [[3, 5], [7, 10], [30, 30]];
 const hasPro = (u) => !!(u.pro && (!u.proUntil || u.proUntil > Date.now()));
+// ссылки на соцсети в проекте: бесплатно 1, с Pro до 10
+const linkCap = (u) => (hasPro(u) ? 10 : 1);
 const priceOf = (kind, plan, i, pro) => kind === "pro" ? (plan === "year" ? 79 : 9.99) : +(PROMO[i][1] * (pro ? 0.8 : 1)).toFixed(2);
 const DAY = 86400000;
 const CATS = ["IT", "AI", "Разработка игр", "Торговля", "Недвижимость", "PR", "Графический дизайн", "Создание контента", "Репетиторство", "Машиностроение", "Доставка", "Розничная торговля", "Оптовая торговля", "Сервисное обслуживание", "Сельское хозяйство", "Спорт и фитнес", "Мода и одежда", "Другое"];
@@ -540,7 +542,7 @@ async function route(req) {
         const title = clip(b.title, 40), short = clip(b.short, 80);
         const look = (Array.isArray(b.look) ? b.look : []).slice(0, 8).map((x) => clip(x, 30)).filter(Boolean);
         if (!title || !short || !clip(b.full, 2000) || !look.length || !CATS.includes(b.cat)) return err("fields");
-        const s = { id: rid(), title, short, full: clip(b.full, 2000), look, by: me.name, ph: me.thumb || null, own: me.id, members: 0, promo: null, ts: Date.now(), cat: b.cat, city: clip(b.city, 40), links: (Array.isArray(b.links) ? b.links : []).slice(0, 3).map(cleanUrl).filter(Boolean), media: [], chat: defChat(),
+        const s = { id: rid(), title, short, full: clip(b.full, 2000), look, by: me.name, ph: me.thumb || null, own: me.id, members: 0, promo: null, ts: Date.now(), cat: b.cat, city: clip(b.city, 40), links: (Array.isArray(b.links) ? b.links : []).slice(0, 10).map(cleanUrl).filter(Boolean).slice(0, linkCap(me)), media: [], chat: defChat(),
           pay: (Array.isArray(b.pay) ? b.pay : []).slice(0, 4).map((x) => ({ t: PAYT.includes(x && x.t) ? x.t : "other", v: clip(x && x.v, 150) })).filter((x) => x.v) };
         await S.setJSON(s.id, s);
         return json({ startup: s });
@@ -551,7 +553,7 @@ async function route(req) {
     if (!p[2] && m === "DELETE") { if (s.own !== me.id && !isPlat(me)) return err("forbidden", 403); await delStartup(sid); return json({ ok: true }); }
     if (!p[2] && m === "PUT") {
       if (s.own !== me.id) return err("forbidden", 403);
-      if (b.links !== undefined) s.links = (Array.isArray(b.links) ? b.links : []).slice(0, 3).map(cleanUrl).filter(Boolean);
+      if (b.links !== undefined) s.links = (Array.isArray(b.links) ? b.links : []).slice(0, 10).map(cleanUrl).filter(Boolean).slice(0, Math.max(linkCap(me), (s.links || []).length)); // уже добавленные раньше ссылки не отнимаем
       // реквизиты для инвестиций можно добавить или изменить после публикации
       if (b.pay !== undefined) s.pay = (Array.isArray(b.pay) ? b.pay : []).slice(0, 4).map((x) => ({ t: PAYT.includes(x && x.t) ? x.t : "other", v: clip(x && x.v, 150) })).filter((x) => x.v);
       await S.setJSON(sid, s);
@@ -610,6 +612,23 @@ async function route(req) {
         const data = await M.get("pb/" + p[3], { type: "arrayBuffer" });
         if (!data) return err("notfound", 404);
         return new Response(data, { headers: { "content-type": meta.type, "content-disposition": "inline", "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400" } });
+      }
+      // изменить фото: {first:true} — сделать главным (первым); {data,type,name} — заменить файл (новый id на том же месте)
+      if (m === "PUT" && p[3]) {
+        if (s.own !== me.id) return err("forbidden", 403);
+        const list = s.media || [], i = list.findIndex((x) => x.id === p[3]);
+        if (i < 0) return err("notfound", 404);
+        if (b.first) { const [x] = list.splice(i, 1); list.unshift(x); s.media = list; await S.setJSON(sid, s); return json({ media: s.media }); }
+        const type = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm"].includes(b.type) ? b.type : null;
+        if (!type) return err("type", 400);
+        const buf = Buffer.from(String(b.data || ""), "base64");
+        if (!buf.length || buf.length > 3 * 1024 * 1024) return err("size", 413);
+        const id = rid(), name = clip(b.name, 100) || list[i].name || "file";
+        await M.set("pb/" + id, buf); await M.setJSON("pm/" + id, { sid, type, name });
+        list[i] = { id, type, name }; s.media = list;
+        await S.setJSON(sid, s);
+        await M.delete("pb/" + p[3]); await M.delete("pm/" + p[3]);
+        return json({ media: s.media, id });
       }
       if (m === "DELETE" && p[3]) {
         if (s.own !== me.id) return err("forbidden", 403);
@@ -810,6 +829,101 @@ async function route(req) {
     }
   }
 
+  // доступ к личному чату / чату по заявке: только два собеседника
+  const dmAccess = async (cid) => {
+    if (String(cid).startsWith("dm_")) {
+      const [, a1, b1] = String(cid).split("_");
+      if (!a1 || !b1 || a1 === b1 || (me.id !== a1 && me.id !== b1)) return null;
+      const other = await U.get(me.id === a1 ? b1 : a1, { type: "json" });
+      return other ? { other, title: null } : null;
+    }
+    const [sid0, asker] = String(cid).split("_");
+    const s0 = await S.get(sid0 || "x", { type: "json" });
+    if (!s0 || !asker || asker === s0.own || (me.id !== asker && me.id !== s0.own)) return null;
+    return { other: await U.get(me.id === asker ? s0.own : asker, { type: "json" }), title: s0.title };
+  };
+  const dmPost = async (cid, d, msg) => {
+    const ts = msg.ts;
+    await C.setJSON(cid + ":" + String(ts).padStart(13, "0") + ":" + rid(), msg);
+    const last = (msg.text || (msg.att ? "📎 " + msg.att.name : msg.poll ? "📊 " + msg.poll.q : "")).slice(0, 60);
+    const entry = (partner) => ({ cid, title: d.title || (partner ? partner.name : "Пользователь"), with: d.title ? (partner ? partner.name : "Пользователь") : "Личные сообщения", wid: partner ? partner.id : null, last, ts });
+    await I.setJSON(me.id + ":" + cid, { ...entry(d.other), unread: 0 });
+    if (d.other) { const prev = await I.get(d.other.id + ":" + cid, { type: "json" }); await I.setJSON(d.other.id + ":" + cid, { ...entry(me), unread: ((prev && prev.unread) || 0) + 1 }); }
+  };
+  const copyAtt = async (att, owner) => {
+    if (!att) return null;
+    const meta = await M.get("m/" + att.id, { type: "json" }), data = await M.get("b/" + att.id, { type: "arrayBuffer" });
+    if (!meta || !data) return null;
+    const id = rid(); await M.set("b/" + id, data); await M.setJSON("m/" + id, { ...meta, sid: owner });
+    return { id, name: meta.name, type: meta.type, size: meta.size };
+  };
+  const REACT = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
+
+  // действия с сообщением: реакция, редактирование, удаление, пересылка (и в группах, и в личных чатах)
+  if (p[0] === "msg" && m === "POST") {
+    const k = String(b.k || "");
+    let ctx = null;
+    if (k.startsWith("g:")) {
+      const sid = k.split(":")[1], acc = await gAccess(sid);
+      if (acc) ctx = { g: true, sid, acc, admin: acc.owner || (acc.s.chat.admins || []).includes(me.id) };
+    } else if (k.includes(":")) {
+      const cid = k.split(":")[0], d = await dmAccess(cid);
+      if (d) ctx = { g: false, cid, d };
+    }
+    if (!ctx) return err("forbidden", 403);
+    const msg = await C.get(k, { type: "json" });
+    if (!msg || msg.sys) return err("notfound", 404);
+    if (b.op === "react") {
+      const e = String(b.e || "");
+      if (!REACT.includes(e)) return err("emoji");
+      const rx = msg.rx || {};
+      for (const key of Object.keys(rx)) if (key !== e) rx[key] = rx[key].filter((u) => u !== me.id);
+      const cur = rx[e] || [];
+      rx[e] = cur.includes(me.id) ? cur.filter((u) => u !== me.id) : [...cur, me.id];
+      for (const key of Object.keys(rx)) if (!rx[key].length) delete rx[key];
+      msg.rx = rx; await C.setJSON(k, msg);
+      return json({ ok: true, rx });
+    }
+    if (b.op === "edit") {
+      if (msg.from !== me.id || msg.poll) return err("forbidden", 403);
+      const text = clip(b.text, ctx.g ? 1000 : 500);
+      if (!text && !msg.att) return err("text");
+      msg.text = text; msg.ed = Date.now(); await C.setJSON(k, msg);
+      return json({ ok: true });
+    }
+    if (b.op === "del") {
+      if (msg.from !== me.id && !(ctx.g && ctx.admin)) return err("forbidden", 403);
+      await C.delete(k);
+      if (msg.att) { await M.delete("b/" + msg.att.id); await M.delete("m/" + msg.att.id); }
+      if (ctx.g) { const s = ctx.acc.s; s.chat.pins = (s.chat.pins || []).filter((x) => x !== k); await S.setJSON(s.id, s); }
+      else { const pk = (await K.get("dmpins:" + ctx.cid, { type: "json" })) || []; if (pk.includes(k)) await K.setJSON("dmpins:" + ctx.cid, pk.filter((x) => x !== k)); }
+      return json({ ok: true });
+    }
+    if (b.op === "fwd") {
+      if (msg.poll) return err("poll");
+      const to = b.to || {}, ts = Date.now();
+      const author = msg.from === me.id ? me.name : msg.name || ((await U.get(msg.from, { type: "json" })) || {}).name || "Пользователь";
+      if (to.g) {
+        const acc2 = await gAccess(String(to.g));
+        if (!acc2) return err("forbidden", 403);
+        if (msg.att && !acc2.owner && !acc2.s.chat.perm.media) return err("media_off", 403);
+        const att = await copyAtt(msg.att, acc2.s.id);
+        await C.setJSON("g:" + acc2.s.id + ":" + String(ts).padStart(13, "0") + ":" + rid(), { from: me.id, name: me.name, text: msg.text || "", ts, att, mn: [], re: null, fw: { name: author } });
+        return json({ ok: true });
+      }
+      if (to.c) {
+        const cid2 = String(to.c), d2 = await dmAccess(cid2);
+        if (!d2) return err("forbidden", 403);
+        if (d2.other && (await blockedEither(me.id, d2.other.id))) return err("blocked", 403);
+        const att = await copyAtt(msg.att, cid2);
+        await dmPost(cid2, d2, { from: me.id, text: msg.text || "", ts, att, fw: { name: author } });
+        return json({ ok: true });
+      }
+      return err("to");
+    }
+    return err("op");
+  }
+
   if (p[0] === "chats") {
     if (!p[1] && m === "GET") {
       const rows = (await list(I, me.id + ":")).map((x) => x.v).sort((a, b) => b.ts - a.ts);
@@ -823,35 +937,75 @@ async function route(req) {
       return json({ chats: rows, groups: groups.sort((a, b) => b.ts - a.ts) });
     }
     const cid = p[1];
-    let title = null, other = null;
-    if (String(cid).startsWith("dm_")) {
-      const [, a1, b1] = String(cid).split("_");
-      if (!a1 || !b1 || a1 === b1 || (me.id !== a1 && me.id !== b1)) return err("forbidden", 403);
-      other = await U.get(me.id === a1 ? b1 : a1, { type: "json" });
-      if (!other) return err("notfound", 404);
-      if (m === "POST" && (await blockedEither(me.id, other.id))) return err("blocked", 403);
-    } else {
-      const [sid, asker] = String(cid).split("_");
-      const s = await S.get(sid || "x", { type: "json" });
-      if (!s || !asker || asker === s.own || (me.id !== asker && me.id !== s.own)) return err("forbidden", 403);
-      title = s.title;
-      other = await U.get(me.id === asker ? s.own : asker, { type: "json" });
-      if (m === "POST" && other && (await blockedEither(me.id, other.id))) return err("blocked", 403);
+    const dA = await dmAccess(cid);
+    if (!dA) return err("forbidden", 403);
+    const { other } = dA;
+    if (m === "POST" && other && (await blockedEither(me.id, other.id))) return err("blocked", 403);
+    if (p[2] === "upload" && m === "POST") {
+      const name = clip(b.name, 100) || "file";
+      const buf = Buffer.from(String(b.data || ""), "base64");
+      if (!buf.length || buf.length > 3 * 1024 * 1024) return err("size", 413);
+      const type = MEDIA_OK.includes(b.type) ? b.type : "application/octet-stream";
+      const id = rid();
+      await M.set("b/" + id, buf); await M.setJSON("m/" + id, { sid: cid, name, type, size: buf.length });
+      return json({ id, name, type, size: buf.length });
+    }
+    if (p[2] === "media" && p[3] && m === "GET") {
+      const meta = await M.get("m/" + p[3], { type: "json" });
+      if (!meta || meta.sid !== cid) return err("notfound", 404);
+      const data = await M.get("b/" + p[3], { type: "arrayBuffer" });
+      if (!data) return err("notfound", 404);
+      const inline = meta.type.startsWith("image/") || meta.type.startsWith("video/");
+      return new Response(data, { headers: { "content-type": meta.type, "content-disposition": (inline ? "inline" : "attachment") + "; filename*=UTF-8''" + encodeURIComponent(meta.name), "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400" } });
+    }
+    // закрепы личного чата: общие для обоих собеседников
+    if (p[2] === "pin" && m === "POST") {
+      const k = String(b.k || "");
+      if (!k.startsWith(cid + ":") || !(await C.get(k, { type: "json" }))) return err("key");
+      const pins = ((await K.get("dmpins:" + cid, { type: "json" })) || []).filter((x) => x !== k);
+      if (b.pin) pins.push(k);
+      await K.setJSON("dmpins:" + cid, pins.slice(-5));
+      return json({ ok: true });
+    }
+    if (p[2] === "vote" && m === "POST") {
+      const k = String(b.k || "");
+      if (!k.startsWith(cid + ":")) return err("key");
+      const msg = await C.get(k, { type: "json" });
+      if (!msg || !msg.poll) return err("notfound", 404);
+      let sel = [...new Set((Array.isArray(b.sel) ? b.sel : []).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x < msg.poll.opts.length))];
+      if (!msg.poll.multi) sel = sel.slice(0, 1);
+      msg.poll.votes = msg.poll.votes || {};
+      if (sel.length) msg.poll.votes[me.id] = { s: sel, n: me.name }; else delete msg.poll.votes[me.id];
+      await C.setJSON(k, msg);
+      return json({ ok: true });
     }
     if (p[2] === "messages" && m === "GET") {
-      const rows = (await list(C, cid + ":")).sort((a, b) => (a.key < b.key ? -1 : 1)).map((x) => x.v);
+      const rows = (await list(C, cid + ":")).sort((a, b) => (a.key < b.key ? -1 : 1)).map((x) => ({ ...x.v, k: x.key, poll: x.v.poll ? pollView(x.v.poll, me.id) : undefined }));
+      const pk = (await K.get("dmpins:" + cid, { type: "json" })) || [];
+      const pins = pk.map((k) => rows.find((x) => x.k === k)).filter(Boolean);
       // открыл чат — всё прочитано
       const mine = await I.get(me.id + ":" + cid, { type: "json" });
       if (mine && mine.unread) { mine.unread = 0; await I.setJSON(me.id + ":" + cid, mine); }
-      return json({ messages: rows });
+      return json({ messages: rows, pins });
     }
     if (p[2] === "messages" && m === "POST") {
-      const text = clip(b.text, 500); if (!text) return err("text");
-      const ts = Date.now();
-      await C.setJSON(cid + ":" + String(ts).padStart(13, "0") + ":" + rid(), { from: me.id, text, ts });
-      const entry = (partner) => ({ cid, title: title || (partner ? partner.name : "Пользователь"), with: title ? (partner ? partner.name : "Пользователь") : "Личные сообщения", wid: partner ? partner.id : null, last: text.slice(0, 60), ts });
-      await I.setJSON(me.id + ":" + cid, { ...entry(other), unread: 0 });
-      if (other) { const prev = await I.get(other.id + ":" + cid, { type: "json" }); await I.setJSON(other.id + ":" + cid, { ...entry(me), unread: ((prev && prev.unread) || 0) + 1 }); }
+      const text = clip(b.text, 500);
+      let att = null;
+      if (b.att && b.att.id) {
+        const meta = await M.get("m/" + b.att.id, { type: "json" });
+        if (!meta || meta.sid !== cid) return err("att");
+        att = { id: b.att.id, name: meta.name, type: meta.type, size: meta.size };
+      }
+      let poll = null;
+      if (b.poll) {
+        const q = clip(b.poll.q, 200), opts = (Array.isArray(b.poll.opts) ? b.poll.opts : []).map((x) => clip(x, 100)).filter(Boolean).slice(0, 10);
+        if (!q || opts.length < 2) return err("poll");
+        poll = { q, opts, anon: b.poll.anon !== false, multi: !!b.poll.multi, votes: {} };
+      }
+      let re = null;
+      if (b.re && String(b.re).startsWith(cid + ":")) { const rm = await C.get(String(b.re), { type: "json" }); if (rm) { const rn = rm.from === me.id ? me.name : (other && rm.from === other.id ? other.name : ""); re = { k: String(b.re), name: rn, text: String(rm.text || (rm.att ? rm.att.name : rm.poll ? rm.poll.q : "")).slice(0, 80) }; } }
+      if (!text && !att && !poll) return err("text");
+      await dmPost(cid, dA, { from: me.id, text, ts: Date.now(), att, re, poll });
       return json({ ok: true });
     }
   }
