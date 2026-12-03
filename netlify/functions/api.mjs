@@ -103,6 +103,9 @@ async function googleVerify(cred) {
   if (d.aud !== id || String(d.email_verified) !== "true" || !d.email) return null;
   return { email: String(d.email).toLowerCase(), name: d.name || "" };
 }
+async function keysOf(store, prefix) { const { blobs } = await store.list({ prefix }); return blobs.map((b) => b.key).sort(); }
+async function getMany(store, keys) { return (await Promise.all(keys.map(async (key) => ({ key, v: await store.get(key, { type: "json" }) })))).filter((x) => x.v); }
+const keyTs = (k) => Number(String(k).split(":").slice(-2, -1)[0]) || 0;
 async function list(store, prefix) {
   const { blobs } = await store.list({ prefix });
   return (await Promise.all(blobs.map(async (b) => ({ key: b.key, v: await store.get(b.key, { type: "json" }) })))).filter((x) => x.v);
@@ -858,6 +861,8 @@ async function route(req) {
     s.chat = { ...defChat(), ...(s.chat || {}), perm: { ...defChat().perm, ...((s.chat || {}).perm || {}) } };
     return { s, owner };
   };
+  // последние n сообщений группы: читаем только их, а не всю историю
+  const gMsgsLast = async (sid, n) => (await getMany(C, (await keysOf(C, "g:" + sid + ":")).slice(-n))).map((x) => ({ ...x.v, k: x.key }));
   const gMsgs = async (sid) => (await list(C, "g:" + sid + ":")).sort((a, b) => (a.key < b.key ? -1 : 1)).map((x) => ({ ...x.v, k: x.key }));
 
   if (p[0] === "gchat" && p[1]) {
@@ -865,7 +870,7 @@ async function route(req) {
     if (!acc) return err("forbidden", 403);
     const { s, owner } = acc, ch = s.chat, sub = p[2], admin = owner || (ch.admins || []).includes(me.id);
     if (!sub && m === "GET") {
-      const msgs = (await gMsgs(sid)).slice(-200).map((x) => (x.poll ? { ...x, poll: pollView(x.poll, me.id) } : x));
+      const msgs = (await gMsgsLast(sid, 200)).map((x) => (x.poll ? { ...x, poll: pollView(x.poll, me.id) } : x));
       const ids = [s.own, ...(await list(J, "s:" + sid + ":")).filter((x) => x.v.st === "ok").map((x) => x.key.split(":")[2])];
       const members = [];
       for (const id of ids) { const u = await U.get(id, { type: "json" }); if (u) members.push({ ...lite(u), owner: id === s.own, admin: (ch.admins || []).includes(id) }); }
@@ -1087,15 +1092,19 @@ async function route(req) {
   if (p[0] === "chats") {
     if (!p[1] && m === "GET") {
       const rows = (await list(I, me.id + ":")).map((x) => x.v).sort((a, b) => b.ts - a.ts);
-      const mem2 = await memberSet(), groups = [];
-      for (const { v: s0 } of await list(S, "")) {
-        if (s0.own !== me.id && !mem2.has(s0.id)) continue;
-        const msgs = await gMsgs(s0.id), seen = Number(await K.get("seen:" + me.id + ":" + s0.id)) || 0, muted = !!(await K.get("mute:" + me.id + ":" + s0.id));
-        const fresh = msgs.filter((x) => x.ts > seen && x.from !== me.id && !x.sys), last = msgs[msgs.length - 1];
-        groups.push({ sid: s0.id, title: s0.title, photo: (s0.chat && s0.chat.photo) || s0.logo || null, last: last ? (last.text || (last.att ? last.att.name : "")).slice(0, 60) : "", ts: last ? last.ts : s0.ts, unread: muted ? 0 : fresh.length, mention: fresh.filter((x) => (x.mn || []).includes(me.id)).length, muted });
-      }
+      const mem2 = await memberSet();
+      // группы считаем параллельно; читаем только новые (после «прочитано») и последнее сообщение, а не всю историю
+      const groups = (await Promise.all((await list(S, "")).map(async ({ v: s0 }) => {
+        if (s0.own !== me.id && !mem2.has(s0.id)) return null;
+        const [keys, seenV, muteV] = await Promise.all([keysOf(C, "g:" + s0.id + ":"), K.get("seen:" + me.id + ":" + s0.id), K.get("mute:" + me.id + ":" + s0.id)]);
+        const seen = Number(seenV) || 0, muted = !!muteV, lastK = keys[keys.length - 1];
+        const newK = keys.filter((k) => keyTs(k) > seen).slice(-99);
+        const got = await getMany(C, [...new Set([...newK, ...(lastK ? [lastK] : [])])]);
+        const fresh = got.filter((x) => keyTs(x.key) > seen && x.v.from !== me.id && !x.v.sys).map((x) => x.v), lv = got.find((x) => x.key === lastK), last = lv && lv.v;
+        return { sid: s0.id, title: s0.title, photo: (s0.chat && s0.chat.photo) || s0.logo || null, last: last ? (last.text || (last.att ? last.att.name : "")).slice(0, 60) : "", ts: last ? last.ts : s0.ts, unread: muted ? 0 : fresh.length, mention: fresh.filter((x) => (x.mn || []).includes(me.id)).length, muted };
+      }))).filter(Boolean);
       // фото и актуальное имя собеседника в личных чатах
-      for (const r of rows) { if (!r.wid) continue; const pu = await U.get(r.wid, { type: "json" }); if (pu) { r.wph = pu.thumb || null; if (String(r.cid).startsWith("dm_")) r.title = pu.name; } }
+      await Promise.all(rows.map(async (r) => { if (!r.wid) return; const pu = await U.get(r.wid, { type: "json" }); if (pu) { r.wph = pu.thumb || null; if (String(r.cid).startsWith("dm_")) r.title = pu.name; } }));
       return json({ chats: rows, groups: groups.sort((a, b) => b.ts - a.ts) });
     }
     const cid = p[1];
@@ -1143,7 +1152,7 @@ async function route(req) {
       return json({ ok: true });
     }
     if (p[2] === "messages" && m === "GET") {
-      const rows = (await list(C, cid + ":")).sort((a, b) => (a.key < b.key ? -1 : 1)).map((x) => ({ ...x.v, k: x.key, poll: x.v.poll ? pollView(x.v.poll, me.id) : undefined }));
+      const rows = (await getMany(C, (await keysOf(C, cid + ":")).slice(-300))).map((x) => ({ ...x.v, k: x.key, poll: x.v.poll ? pollView(x.v.poll, me.id) : undefined }));
       const pk = (await K.get("dmpins:" + cid, { type: "json" })) || [];
       const pins = pk.map((k) => rows.find((x) => x.k === k)).filter(Boolean);
       // открыл чат — всё прочитано
