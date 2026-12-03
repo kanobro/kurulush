@@ -230,6 +230,7 @@ button,[role="button"],.chip,.row,.card{-webkit-tap-highlight-color:transparent;
 @media (min-width:768px){#app:has(> .tb) > .ct{width:100%!important;max-width:none!important;margin-left:0!important;margin-right:0!important;padding-left:max(16px,calc((100% - 880px)/2))!important;padding-right:max(16px,calc((100% - 880px)/2))!important}#app:has(> .tb) > .ct.pad,#app:has(> .tb) > .ct:has(> .grp){padding-left:max(16px,calc((100% - 640px)/2))!important;padding-right:max(16px,calc((100% - 640px)/2))!important}}
 .upd .emj{width:48px;height:48px}
 .pend{opacity:.72}.pclk{font-size:10px}
+.msg.out.fail,.gm.out.fail{opacity:1;box-shadow:inset 0 0 0 1.5px var(--red);cursor:pointer}.ofail{display:block;margin-top:2px;font-weight:700;color:#FFD5D2}.msg.o .ofail{color:var(--red)}.msg.out.pend,.gm.out.pend{opacity:.72}
 </style>
 </head>
 <body>
@@ -456,9 +457,9 @@ const limUntil=()=>S.user&&S.user.lim&&S.user.lim.until>Date.now()?S.user.lim.un
 const limMsg=u=>"На вас пожаловались: писать и создавать стартапы можно будет после "+new Date(u).toLocaleString("ru-RU",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"});
 const limBar=()=>limUntil()?'<p class="limb">'+esc(limMsg(limUntil()))+'</p>':"";
 let TABST={};
-function logoutLocal(){TABST={};TOK="";try{localStorage.removeItem("kurulush_tok")}catch(e){}const th=S.theme,nt=S.notif;S=fresh();S.theme=th;S.notif=nt;S.step="auth"}
+function logoutLocal(){TABST={};OUT={};DRF={};OUTL=false;TOK="";try{localStorage.removeItem("kurulush_tok")}catch(e){}const th=S.theme,nt=S.notif;S=fresh();S.theme=th;S.notif=nt;S.step="auth"}
 async function loadMsgs(){const r=await api("GET","chats/"+S.chat+"/messages");if(r.ok){S.msgs=r.d.messages;S.mpins=r.d.pins||[]}}
-async function loadAll(){const[a,b,c,q,pv,me2,nt,ev]=await Promise.all([api("GET","startups"),api("GET","joins"),api("GET","chats"),api("GET","requests"),api("GET","investments/pending"),api("GET","me"),api("GET","notifs"),api("GET","events")]);if(ev.ok&&ev.d&&Array.isArray(ev.d.events))S.evs=ev.d.events;if(nt.ok&&nt.d&&Array.isArray(nt.d.items))S.nt={items:nt.d.items,seen:Math.max(nt.d.seen||0,(S.nt&&S.nt.seen)||0)};if(a.status===401){logoutLocal();return false}if(me2.ok){S.user=me2.d.user;S.admin=!!me2.d.admin;S.mystats={followers:me2.d.followers,following:me2.d.following}}if(a.ok)S.startups=a.d.startups;if(b.ok){S.joined=b.d.ids;S.pending=b.d.pending||[];S.rejected=b.d.rejected||[]}if(c.ok){S.chats=c.d.chats;S.groups=c.d.groups||[]}if(q.ok)S.reqs=q.d.requests;if(pv.ok)S.pinv=pv.d.pending;if(S.chat)await loadMsgs();return true}
+async function loadAll(){if(S.user)outLoad();const[a,b,c,q,pv,me2,nt,ev]=await Promise.all([api("GET","startups"),api("GET","joins"),api("GET","chats"),api("GET","requests"),api("GET","investments/pending"),api("GET","me"),api("GET","notifs"),api("GET","events")]);if(ev.ok&&ev.d&&Array.isArray(ev.d.events))S.evs=ev.d.events;if(nt.ok&&nt.d&&Array.isArray(nt.d.items))S.nt={items:nt.d.items,seen:Math.max(nt.d.seen||0,(S.nt&&S.nt.seen)||0)};if(a.status===401){logoutLocal();return false}if(me2.ok){S.user=me2.d.user;S.admin=!!me2.d.admin;S.mystats={followers:me2.d.followers,following:me2.d.following}}if(a.ok)S.startups=a.d.startups;if(b.ok){S.joined=b.d.ids;S.pending=b.d.pending||[];S.rejected=b.d.rejected||[]}if(c.ok){S.chats=c.d.chats;S.groups=c.d.groups||[]}if(q.ok)S.reqs=q.d.requests;if(pv.ok)S.pinv=pv.d.pending;if(S.chat)await loadMsgs();return true}
 const fmtN=n=>Number(n).toLocaleString("ru-RU");
 const invTotals=x=>{const t={};(x.invs||[]).filter(e=>e.st==="confirmed").forEach(e=>{t[e.cur]=(t[e.cur]||0)+e.amount});return Object.keys(t).map(k=>fmtN(t[k])+" "+k).join(" · ")};
 const effDark=()=>S.theme==="dark"||(!S.theme&&!!TG&&TG.colorScheme==="dark");
@@ -695,9 +696,30 @@ function detail(){
   const SHR='<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7.5 7.5 12 3l4.5 4.5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
   return '<div class="ov" style="z-index:'+NZ()+'"><button class="bk" data-a="close">‹ Назад</button>'+(mine?'<div class="dac"><button class="rbtn" data-a="invite" data-id="'+esc(x.id)+'" aria-label="Пригласить по ссылке" title="Пригласить по ссылке">'+SHR+'</button><button class="rbtn" data-a="pedit" data-id="'+esc(x.id)+'" aria-label="Редактировать проект" title="Редактировать проект">'+PEN.replace('aria-label="Изменить фото"','aria-hidden="true"')+'</button></div>':'')+'<div class="ct"><h1 class="dth">'+(x.logo?'<img class="slogo big" src="'+esc(x.logo)+'" alt="">':'')+'<span>'+esc(x.title)+'</span></h1><p class="by" style="font-size:16px;margin-bottom:14px;display:flex;align-items:center;gap:6px">'+av(x)+'<span class="un" data-a="user" data-id="'+esc(x.own)+'">'+esc(x.by)+'</span></p>'+((x.cat||x.city)?'<p class="lb" style="margin:0 0 6px">'+[x.cat,x.city].filter(Boolean).map(esc).join(" · ")+'</p>':'')+'<p style="font-weight:600;margin-bottom:10px">'+esc(x.short)+'</p><p style="margin-bottom:16px">'+esc(x.full||x.short)+'</p>'+projMedia(x,mine)+linksHtml(x.links)+invList(x,mine)+(x.look&&x.look.length?'<p class="lb">Ищем</p><div class="chips">'+x.look.map(c=>'<span class="chip">'+esc(c)+'</span>').join("")+'</div>':"")+'<p class="mut" style="margin:6px 0 18px">Участников: '+members(x)+'</p>'+(mine?(isPromo(x)?'<p class="mut" style="margin-bottom:10px">Продвижение до '+new Date(x.promo.until).toLocaleDateString("ru-RU")+' · показы в ленте: '+(x.promo.views||0)+' · переходы: '+(x.promo.clicks||0)+'</p><p class="mut" style="font-size:12px;margin:-6px 0 10px">Считаются только другие люди, ваши просмотры не учитываются · <button class="lk" data-a="presetask" data-id="'+esc(x.id)+'" style="margin:0;padding:2px 8px;border:0;cursor:pointer;font-size:12px">Обнулить</button></p>':'')+reqBtn+chatBtn+invBtn+'<button class="btn w" data-a="ppay" data-id="'+esc(x.id)+'" style="margin-bottom:10px;border:1px solid var(--ln)">'+(x.pay&&x.pay.length?"Реквизиты для инвестиций":"Добавить реквизиты для инвестиций")+'</button><button class="btn w" data-a="an" data-id="'+esc(x.id)+'" style="margin-bottom:10px;border:1px solid var(--ln)">Аналитика'+(S.user.pro?'':'<span class="bd">Pro</span>')+'</button><button class="btn" data-a="promoask" data-id="'+esc(x.id)+'" style="margin-bottom:10px">'+(isPromo(x)?"Продлить продвижение":"Продвигать идею")+'</button><button class="btn rd" data-a="delask" data-id="'+esc(x.id)+'">Удалить стартап</button>':(st==="ok"?chatBtn+invBtn:"")+'<button class="btn'+(st?" w":"")+'" data-a="join" data-id="'+esc(x.id)+'" style="margin-bottom:10px"'+(st==="no"?" disabled":"")+'>'+({ok:"Вы участник · Покинуть",p:"Заявка отправлена · Отменить",no:"Заявка отклонена"}[st]||"Подать заявку")+'</button><button class="btn w" data-a="chat" data-id="'+esc(x.id)+'">Написать</button>'+(S.admin?'<p class="lb" style="margin:20px 0 6px">Администратор платформы</p><button class="btn rd" data-a="delask" data-id="'+esc(x.id)+'">Удалить стартап</button>':""))+'</div></div>';
 }
-/* Сообщение появляется в чате сразу, отправка идёт в фоне (часики — пока не дошло) */
+const outWrap=h=>h;
+/* Очередь отправки (как в Telegram): сообщение сразу в чате с часиками 🕓; не ушло — остаётся с пометкой «Не отправлено», нажмите — «Повторить» или «Удалить».
+   Неотправленные хранятся на этом устройстве (переживают уход со страницы и перезапуск). Черновик поля ввода — свой у каждого чата. */
+let OUT={},DRF={},OUTL=false;
+const outKeyNow=()=>S.chat?"c:"+S.chat:S.gc?"g:"+S.gc:"";
+const outList=k=>OUT[k]||[];
+function outSave(){if(!S.user)return;try{const o={};for(const k in OUT){const f=OUT[k].filter(x=>x.st==="fail");if(f.length)o[k]=f}localStorage.setItem("kurulush_out_"+S.user.id,JSON.stringify(o));localStorage.setItem("kurulush_drafts_"+S.user.id,JSON.stringify(DRF))}catch(e){}}
+function outLoad(){if(!S.user||OUTL)return;OUTL=true;try{OUT=JSON.parse(localStorage.getItem("kurulush_out_"+S.user.id)||"{}")||{};DRF=JSON.parse(localStorage.getItem("kurulush_drafts_"+S.user.id)||"{}")||{}}catch(e){OUT={};DRF={}}}
+let DRT=0;function draftPut(k,v){if(!k)return;if(v)DRF[k]=v;else delete DRF[k];clearTimeout(DRT);DRT=setTimeout(outSave,400)}
+function chatPaint(){if(S.chat)msgsPaint(true);else if(S.gc){refreshG();const el=$("#gmsgs");if(el)el.scrollTop=el.scrollHeight}}
+async function sendOut(k,item){item.st="pend";chatPaint();const g=k.startsWith("g:"),id=k.slice(2);
+  const r=await api("POST",(g?"gchat/":"chats/")+id+"/messages",{text:item.text,re:item.re});
+  const here=g?S.gc===id:S.chat===id;
+  if(r.ok){OUT[k]=outList(k).filter(x=>x!==item);if(!OUT[k].length)delete OUT[k];outSave();if(here){if(g){await loadG();api("POST","gchat/"+id+"/seen")}else await loadMsgs()}chatPaint();loadAll().then(()=>{});return}
+  item.st="fail";item.slow=r.status===429;outSave();chatPaint();
+  if(here)toast(r.status===429?"Подождите "+(r.d&&r.d.wait||"")+" сек перед следующим сообщением":r.d&&r.d.error==="limited"?limMsg(r.d.until):"Сообщение не отправлено. Нажмите на него, чтобы повторить");
+  else toast("Сообщение не отправлено — откройте чат, чтобы повторить")}
+function queueSend(k,text,re){const item={id:Date.now()+"-"+Math.random().toString(36).slice(2,7),text,re,ts:Date.now(),st:"pend"};(OUT[k]=OUT[k]||[]).push(item);draftPut(k,"");snd("out");sendOut(k,item)}
+const outBadge=o=>o.st==="fail"?'<span class="ofail"><span aria-hidden="true">⚠</span> Не отправлено · нажмите</span>':' <span class="pclk" aria-label="Отправляется">🕓</span>';
+const outHtmlC=o=>'<div class="msg out'+(o.st==="fail"?" fail":" pend")+'" data-a="outmenu" data-o="'+esc(o.id)+'"><p class="mt">'+emojify(linkify(esc(o.text)))+'</p><span class="gt">'+fmtT(o.ts)+outBadge(o)+'</span></div>';
+const outHtmlG=o=>'<div class="gm me out'+(o.st==="fail"?" fail":" pend")+'" data-a="outmenu" data-o="'+esc(o.id)+'"><p>'+emojify(linkify(mentionHtml(o.text)))+'</p><span class="mut gt">'+fmtT(o.ts)+outBadge(o)+'</span></div>';
+window.addEventListener("online",()=>{for(const k in OUT)for(const it of OUT[k])if(it.st==="fail"&&!it.slow)sendOut(k,it)});
 function msgsPaint(bottom){const m=$("#msgs");if(!m)return;keepAni(m,()=>{m.innerHTML=msgsHtml()});applyMedia();if(bottom)m.scrollTop=m.scrollHeight}
-function msgsHtml(){return S.msgs.map(m=>'<div class="msg'+(m.from===S.user.id?"":" o")+(isStk(m)?" stk":"")+(m.pend?" pend":"")+'"'+(m.k?' data-k="'+esc(m.k)+'" data-a="mmenu"':"")+'>'+fwHtml(m)+(m.re?'<div class="gq"><b>'+esc(m.re.name)+'</b><br>'+esc(m.re.text)+'</div>':"")+(m.att?attHtml(m.att,"chats/"+S.chat):"")+(m.poll?pollHtml(m):"")+(m.text?'<p class="mt'+(isStk(m)?" sk":"")+'">'+(isStk(m)?emi(m.text,"big","m:"+m.k,6000):emojify(linkify(esc(m.text))))+'</p>':"")+rxHtml(m)+(m.ts?'<span class="gt">'+fmtT(m.ts)+edHtml(m)+(m.pend?' <span class="pclk" aria-label="Отправляется">🕓</span>':'')+'</span>':"")+'</div>').join("")}
+function msgsHtml(){return outWrap(S.msgs.map(m=>'<div class="msg'+(m.from===S.user.id?"":" o")+(isStk(m)?" stk":"")+(m.pend?" pend":"")+'"'+(m.k?' data-k="'+esc(m.k)+'" data-a="mmenu"':"")+'>'+fwHtml(m)+(m.re?'<div class="gq"><b>'+esc(m.re.name)+'</b><br>'+esc(m.re.text)+'</div>':"")+(m.att?attHtml(m.att,"chats/"+S.chat):"")+(m.poll?pollHtml(m):"")+(m.text?'<p class="mt'+(isStk(m)?" sk":"")+'">'+(isStk(m)?emi(m.text,"big","m:"+m.k,6000):emojify(linkify(esc(m.text))))+'</p>':"")+rxHtml(m)+(m.ts?'<span class="gt">'+fmtT(m.ts)+edHtml(m)+(m.pend?' <span class="pclk" aria-label="Отправляется">🕓</span>':'')+'</span>':"")+'</div>').join("")+outList("c:"+S.chat).map(outHtmlC).join(""))}
 function userView(){
   const t=S.nav[S.nav.length-1],U=S.uview,bk='<button class="bk" data-a="close">‹ Назад</button>';
   if(!U||U.user.id!==t[1])return '<div class="ov" style="z-index:'+NZ()+'">'+bk+'<div class="ct"><p class="mut" style="text-align:center;margin-top:30px">Загрузка…</p></div></div>';
@@ -815,7 +837,7 @@ function msgHtml(m,cp,pinned){
   const mine=m.from===S.user.id,att=m.att?attHtml(m.att,"gchat/"+S.gc):"";
   const sk=isStk(m);return '<div class="gm'+(mine?" me":"")+(sk?" stk":"")+(m.pend?" pend":"")+'" data-k="'+esc(m.k)+'" data-a="mmenu">'+(mine?"":'<span class="un" data-a="user" data-id="'+esc(m.from)+'">'+esc(m.name||"")+'</span>')+fwHtml(m)+(m.re?'<div class="gq"><b>'+esc(m.re.name)+'</b><br>'+esc(m.re.text)+'</div>':"")+att+(m.poll?pollHtml(m):"")+(m.text?(sk?'<p class="sk">'+emi(m.text,"big","m:"+m.k,6000)+'</p>':'<p>'+emojify(linkify(mentionHtml(m.text)))+'</p>'):"")+rxHtml(m)+'<span class="mut gt">'+fmtT(m.ts)+edHtml(m)+(m.pend?' <span class="pclk" aria-label="Отправляется">🕓</span>':'')+(cp?'<button class="pinb" data-a="pin" data-k="'+esc(m.k)+'" data-p="'+(pinned?0:1)+'">'+(pinned?"Открепить":"Закрепить")+'</button>':"")+'</span></div>';
 }
-function gMsgsHtml(){const d=S.gd,ps=new Set((d.pins||[]).map(x=>x.k)),cp=!!d.admin;return d.messages.length?d.messages.map(m=>msgHtml(m,cp,ps.has(m.k))).join(""):'<p class="mut" style="text-align:center;margin:20px">Сообщений пока нет. Напишите первым</p>'}
+function gMsgsHtml(){const d=S.gd,ps=new Set((d.pins||[]).map(x=>x.k)),cp=!!d.admin,o=outList("g:"+S.gc);return d.messages.length||o.length?d.messages.map(m=>msgHtml(m,cp,ps.has(m.k))).join("")+o.map(outHtmlG).join(""):'<p class="mut" style="text-align:center;margin:20px">Сообщений пока нет. Напишите первым</p>'}
 const gIni=s=>{const w=String(s||"").trim().split(/\s+/).filter(Boolean);return ((w[0]||"?")[0]+(w[1]?w[1][0]:(w[0]||"")[1]||"")).toUpperCase()};
 const gHue=s=>{let h=0;for(const ch of String(s||""))h=(h*31+ch.codePointAt(0))%360;return h};
 const gPh=(t,n)=>'<span class="gph" data-nt="1" aria-hidden="true" style="width:'+n+'px;height:'+n+'px;font-size:'+Math.round(n*.4)+'px;background:linear-gradient(135deg,hsl('+gHue(t)+',70%,58%),hsl('+((gHue(t)+40)%360)+',70%,46%))">'+esc(gIni(t))+'</span>';
@@ -977,6 +999,7 @@ function sheet(){
   if(S.sheet==="about")b='<h2>Немного о вас</h2>'+gaForm(S.regG,S.regBy)+'<button class="btn" data-a="aboutsave" style="margin:12px 0 10px">Сохранить</button><button class="btn w" data-a="aboutskip" style="border:1px solid var(--ln)">Не сейчас</button>';
   if(S.sheet==="thm"){const h=holsNow()[0];b='<h2>Тема</h2><div class="seg" style="margin:0 0 14px"><button class="'+(effDark()?"":"on")+'" data-a="thset" data-m="light">Светлая</button><button class="'+(effDark()?"on":"")+'" data-a="thset" data-m="dark">Тёмная</button></div><div class="grp" style="margin:0 0 8px"><button class="row" data-a="holtg" role="switch" aria-checked="'+!!S.hol+'"><span>Праздничное оформление<br><small class="mut">Новый год, Нооруз, День независимости и другие праздники</small></span><span class="sw'+(S.hol?" on":"")+'" aria-hidden="true"></span></button></div>'+(h?'<p class="mut" style="font-size:13px;margin:0 4px 8px">Сейчас: '+emi(h.e)+' <span>'+esc(holGreet(h.id))+'</span></p>':'')}
   if(S.sheet==="evnew")b='<h2>Новое мероприятие</h2><input class="in" id="ev-t" maxlength="80" placeholder="Название, например: Kurulush Meetup — весна"><p class="lb">Дата и время</p><input class="in" id="ev-w" type="datetime-local"><input class="in" id="ev-p" maxlength="120" placeholder="Место, например: Бишкек, коворкинг …"><textarea class="in" id="ev-d" maxlength="1000" placeholder="Что будет: питчи стартапов, знакомство с инвесторами…"></textarea><p class="mut" style="font-size:13px;margin:0 4px 10px">Вход для пользователей Kurulush бесплатный, для гостей — 200 сом. Все получат уведомление.</p><p class="err" id="err"></p><button class="btn" data-a="evsave" style="margin-bottom:10px">Опубликовать</button>';
+  if(S.sheet==="outm"){const s=S.outSel,it=s&&outList(s.k).find(x=>x.id===s.id);b='<h2>Неотправленное сообщение</h2>'+(it?'<p class="in" data-nt="1" style="white-space:pre-wrap;word-break:break-word">'+esc(it.text)+'</p>':'')+'<div class="grp" style="margin:0"><button class="row" data-a="outretry"><span>Повторить отправку</span></button><button class="row" data-a="outdel" style="color:var(--red)"><span>Удалить</span></button></div>'}
   if(S.sheet==="ann")b='<h2>Объявление для всех</h2><p class="mut" style="margin-bottom:10px">Его увидят все пользователи в уведомлениях (колокольчик в ленте). Например: о новой функции или технических работах.</p><textarea class="in" id="annt" maxlength="500" placeholder="Текст объявления"></textarea><button class="btn" data-a="annsend" style="margin-bottom:10px">Отправить всем</button>';
   if(S.sheet==="acc"){const ar=(l,v,nt)=>'<div class="row" style="cursor:default;gap:12px"><span class="mut">'+l+'</span><span style="text-align:right;overflow-wrap:anywhere"'+(nt?' data-nt="1"':'')+'>'+v+'</span></div>';
     b='<h2>Аккаунт</h2><div class="grp" style="margin:0 0 12px">'+ar("Имя",esc(u.name),1)+ar("Вход",esc(/^tg:/.test(u.contact||"")?"Telegram":(u.contact||"")),1)+ar("Роль",esc(u.role||""))+ar("Подписка",u.pro?'<b style="color:var(--ac)">Pro</b>'+(u.proUntil?'<br><span class="mut">до '+ddmm(u.proUntil)+'</span>':""):"Бесплатная")+'</div>'+(u.pro?'<p class="mut" style="font-size:13px">Продлить Pro можно в любой момент — новый срок прибавится к текущему.</p><button class="btn w" data-a="getpro" style="margin-top:10px;border:1px solid var(--ac)">Продлить Pro</button>':'<button class="btn" data-a="getpro">Подключить Pro</button>')}
@@ -1065,7 +1088,7 @@ function render(){
   tbAnim();segAnim();histSync();holApply();
   if(TG)tgSync();
 }
-app.addEventListener("input",saveDraft);app.addEventListener("change",saveDraft);
+app.addEventListener("input",saveDraft);app.addEventListener("input",e=>{const id=e.target&&e.target.id;if(id==="cm"&&S.chat){S.cdraft=e.target.value;draftPut("c:"+S.chat,e.target.value)}else if(id==="gm"&&S.gc){S.gdraft=e.target.value;draftPut("g:"+S.gc,e.target.value)}});app.addEventListener("change",saveDraft);
 function render0(){
   document.documentElement.dataset.theme=effDark()?"dark":"light";
   save();
@@ -1190,7 +1213,7 @@ async function act(a,d){
   else if(a==="user"){if(d.id===S.user.id){S.nav=[];S.chatsv=false;S.reqv=false;S.gc=null;S.gd=null;S.ginfo=false;S.chat=null;S.ulist=null;S.sheet=null;S.priv=false;S.tab="profile";refreshMe()}else{S.ulist=null;pushNav(["u",d.id]);S.uview=null;S.psort="new";render();const r=await api("GET","users/"+d.id);if(r.ok)S.uview=r.d;else{S.nav.pop();toast("Профиль не найден")}}}
   else if(a==="follow"){const id=S.uview.user.id,r=await api(S.uview.isFollowing?"DELETE":"POST","users/"+id+"/follow");net(r);const q=await api("GET","users/"+id);if(q.ok)S.uview=q.d}
   else if(a==="psort")S.psort=d.m;
-  else if(a==="dm"){S.chat="dm_"+[S.user.id,S.uview.user.id].sort().join("_");S.dmName=S.uview.user.name;S.dmPh=S.uview.user.photo||null;S.msgs=[];S.cbot=true;render();await loadMsgs()}
+  else if(a==="dm"){S.chat="dm_"+[S.user.id,S.uview.user.id].sort().join("_");S.dmName=S.uview.user.name;S.dmPh=S.uview.user.photo||null;S.msgs=[];S.cdraft=DRF["c:"+S.chat]||"";S.cbot=true;render();await loadMsgs()}
   else if(a==="zoom"){S.zoom=d.w==="me"?(S.user.photo?"me":null):(S.uview&&S.uview.user.photo?"u":null)}
   else if(a==="zoomx")S.zoom=null;
   else if(a==="mview"){S.mview={sid:d.id,i:+d.i||0}}
@@ -1236,7 +1259,7 @@ async function act(a,d){
   else if(a==="copy"){const x=find(S.invId);try{await navigator.clipboard.writeText(x.pay[+d.i].v);T="Скопировано"}catch(e){T="Не удалось скопировать"}}
   else if(a==="ulist"){S.ulist={title:d.k==="followers"?"Подписчики":"Подписки",users:null};render();const r=await api("GET","users/"+d.id+"/"+d.k);if(S.ulist)S.ulist.users=r.ok&&r.d.users||[]}
   else if(a==="ulx")S.ulist=null;
-  else if(a==="gopen"){for(const k of [...SKEEP.keys()])if(k.includes("o:"))SKEEP.delete(k);S.gc=d.sid;S.gd=null;S.ginfo=false;S.gdraft="";S.sheet=null;render();await loadG();api("POST","gchat/"+d.sid+"/seen");render();const el=$("#gmsgs");if(el){el.scrollTop=el.scrollHeight;setTimeout(()=>{const g=$("#gmsgs");if(g)g.scrollTop=g.scrollHeight},400)}loadAll().then(()=>{})}
+  else if(a==="gopen"){for(const k of [...SKEEP.keys()])if(k.includes("o:"))SKEEP.delete(k);S.gc=d.sid;S.gd=null;S.ginfo=false;S.gdraft=DRF["g:"+d.sid]||"";S.sheet=null;render();await loadG();api("POST","gchat/"+d.sid+"/seen");render();const el=$("#gmsgs");if(el){el.scrollTop=el.scrollHeight;setTimeout(()=>{const g=$("#gmsgs");if(g)g.scrollTop=g.scrollHeight},400)}loadAll().then(()=>{})}
   else if(a==="gcx"){S.groups.forEach(g=>{if(g.sid===S.gc)g.unread=g.mention=0});S.gc=null;S.gd=null;S.ginfo=false;loadAll().then(()=>render())}
   else if(a==="ginfo")S.ginfo=true;
   else if(a==="ginfox")S.ginfo=false;
@@ -1265,11 +1288,7 @@ async function act(a,d){
   else if(a==="mention"){const u=(S.gd&&S.gd.members||[]).find(x=>(x.uname||"").toLowerCase()===String(d.u).toLowerCase());if(!u){toast("Этого человека нет в чате");return}return act("user",{id:u.id})}
   else if(a==="gat"){const el=$("#gml");if(el)el.style.display=el.style.display==="none"?"flex":"none";return}
   else if(a==="gment"){const i=$("#gm");if(i){i.value+=(i.value&&!i.value.endsWith(" ")?" ":"")+"@"+d.u+" ";i.focus()}const el=$("#gml");if(el)el.style.display="none";return}
-  else if(a==="gsend"){const i=$("#gm"),tx=i&&i.value.trim();if(!tx||!S.gc||!S.gd)return;const sid=S.gc,re=S.greply?S.greply.k:undefined,hadRe=!!S.greply;i.value="";S.gdraft="";S.greply=null;
-    const tmp={from:S.user.id,name:S.user.name,text:tx,ts:Date.now(),k:"pend:"+Date.now(),pend:true};S.gd.messages=[...S.gd.messages,tmp];if(hadRe)render();refreshG();{const el=$("#gmsgs");if(el)el.scrollTop=el.scrollHeight}snd("out");
-    const r=await api("POST","gchat/"+sid+"/messages",{text:tx,re});
-    if(!r.ok){if(S.gd)S.gd.messages=S.gd.messages.filter(x=>x!==tmp);refreshG();if(S.gc===sid){const n=$("#gm");if(n&&!n.value){n.value=tx;S.gdraft=tx}}toast(r.status===429?"Подождите "+r.d.wait+" сек перед следующим сообщением":"Не удалось отправить");return}
-    if(S.gc===sid){await loadG();refreshG();const el=$("#gmsgs");if(el)el.scrollTop=el.scrollHeight;api("POST","gchat/"+sid+"/seen")}return}
+  else if(a==="gsend"){const i=$("#gm"),tx=i&&i.value.trim();if(!tx||!S.gc||!S.gd)return;const re=S.greply?S.greply.k:undefined,hadRe=!!S.greply;i.value="";S.gdraft="";S.greply=null;if(hadRe)render();queueSend("g:"+S.gc,tx,re);const n=$("#gm");if(n)n.focus();return}
   else if(a==="pin"){const i=$("#gm");S.gdraft=i?i.value:"";const r=await api("POST","gchat/"+S.gc+"/pin",{k:d.k,pin:d.p==="1"});net(r);await loadG()}
   else if(a==="dl"){const r=await fetch("/api/"+(d.mb||("gchat/"+S.gc))+"/media/"+d.id,{headers:{authorization:"Bearer "+TOK}});if(r.ok){const u=URL.createObjectURL(await r.blob()),l=document.createElement("a");l.href=u;l.download=d.n||"file";l.click()}else toast("Не удалось скачать");return}
   else if(a==="gmute"){await api("POST","gchat/"+S.gc+"/mute",{mute:!S.gd.mute});await loadG();loadAll().then(()=>{})}
@@ -1316,7 +1335,7 @@ async function act(a,d){
   else if(a==="privx")S.priv=false;
   else if(a==="next")S.tour=S.tour>=TOUR.length-1?null:S.tour+1;
   else if(a==="skip")S.tour=null;
-  else if(a==="chat"){const x=find(d.id);if(!x||isMine(x))return;S.chat=d.id+"_"+S.user.id;S.msgs=[];S.cbot=true;render();await loadMsgs()}
+  else if(a==="chat"){const x=find(d.id);if(!x||isMine(x))return;S.chat=d.id+"_"+S.user.id;S.msgs=[];S.cdraft=DRF["c:"+S.chat]||"";S.cbot=true;render();await loadMsgs()}
   else if(a==="chats"){if(S.nav.length&&S.nav[S.nav.length-1][0]==="n")S.nav.pop();S.chatsv=true;loadAll().then(()=>render())}
   else if(a==="chatsx")S.chatsv=false;
   else if(a==="ntopen"){S.ntPrev=(S.nt&&S.nt.seen)||0;pushNav(["n"]);if(S.nt){S.nt.seen=Math.max(S.nt.seen,ntLast())}api("POST","notifs/seen")}
@@ -1339,13 +1358,9 @@ async function act(a,d){
   else if(a==="evdelok"){const r=await api("DELETE","events/"+d.id);net(r);S.cf=null;if(r.ok){S.nav.pop();await loadAll();T="Мероприятие удалено"}}
   else if(a==="annsend"){const v=(($("#annt")||{}).value||"").trim();if(!v){toast("Напишите текст объявления");return}const r=await api("POST","announce",{text:v});net(r);if(!r.ok){toast("Не удалось отправить");return}S.sheet=null;await loadAll();T="Объявление отправлено всем"}
   else if(a==="ctab")S.ctab=d.m;
-  else if(a==="chatopen"){S.dmName=null;S.dmPh=null;S.chat=d.id;S.msgs=[];S.mpins=[];S.creply=null;S.cdraft="";S.cbot=true;render();await loadMsgs()}
+  else if(a==="chatopen"){S.dmName=null;S.dmPh=null;S.chat=d.id;S.msgs=[];S.mpins=[];S.creply=null;S.cdraft=DRF["c:"+d.id]||"";S.cbot=true;render();await loadMsgs()}
   else if(a==="chatx"){S.chats.forEach(c=>{if(c.cid===S.chat)c.unread=0});S.chat=null;loadAll().then(()=>render())}
-  else if(a==="send"){const i=$("#cm"),tx=i&&i.value.trim();if(!tx||!S.chat)return;i.value="";const cid=S.chat,hadRe=!!S.creply,re=S.creply&&String(S.creply.k).startsWith(cid+":")?S.creply.k:undefined;S.creply=null;S.cdraft="";
-    const tmp={from:S.user.id,text:tx,ts:Date.now(),pend:true};S.msgs=[...(S.msgs||[]),tmp];if(hadRe)render();msgsPaint(true);snd("out");
-    const r=await api("POST","chats/"+cid+"/messages",{text:tx,re});
-    if(!r.ok){S.msgs=(S.msgs||[]).filter(x=>x!==tmp);if(S.chat===cid){const n=$("#cm");if(n&&!n.value){n.value=tx;S.cdraft=tx}}msgsPaint();net(r);toast("Не удалось отправить");return}
-    if(S.chat===cid){await loadMsgs();msgsPaint(true)}loadAll().then(()=>{});return}
+  else if(a==="send"){const i=$("#cm"),tx=i&&i.value.trim();if(!tx||!S.chat)return;i.value="";const cid=S.chat,hadRe=!!S.creply,re=S.creply&&String(S.creply.k).startsWith(cid+":")?S.creply.k:undefined;S.creply=null;S.cdraft="";if(hadRe)render();queueSend("c:"+cid,tx,re);const n=$("#cm");if(n)n.focus();return}
   else if(a==="delask"){const x=find(d.id);if(!x)return;S.cf={h:"Удалить стартап «"+x.title+"»?",p:isMine(x)?"Он исчезнет из ленты. Это нельзя отменить.":"Это чужой стартап автора «"+esc(x.by||"")+"». Он исчезнет из ленты вместе с участниками, чатом и файлами. Это нельзя отменить.",b:"Удалить",a:"delok",id:d.id}}
   else if(a==="banask")S.bf={id:d.id,n:d.n,days:7,reason:""};
   else if(a==="bandays"){const el=$("#banr");if(el)S.bf.reason=el.value;S.bf.days=+d.s}
@@ -1364,6 +1379,9 @@ async function act(a,d){
   else if(a==="unlim"){const r=await api("DELETE","users/"+d.id+"/lim");net(r);if(!r.ok){toast("Не удалось снять ограничение");return}await banRefresh(d.id);T="Ограничение снято"}
   else if(a==="updgo"){location.reload();return}
   else if(a==="updlater"){S.updSkip=S.upd;VER=S.upd;S.upd=null}
+  else if(a==="outmenu"){const k=outKeyNow(),it=outList(k).find(x=>x.id===d.o);if(!it||it.st!=="fail")return;S.outSel={k,id:it.id};S.sheet="outm"}
+  else if(a==="outretry"){const s=S.outSel,it=s&&outList(s.k).find(x=>x.id===s.id);S.sheet=null;if(it){sendOut(s.k,it)}}
+  else if(a==="outdel"){const s=S.outSel;S.sheet=null;if(s){OUT[s.k]=outList(s.k).filter(x=>x.id!==s.id);if(!OUT[s.k].length)delete OUT[s.k];outSave()}}
   else if(a==="getpro"){S.sheet=null;S.paywall="pro"}
   else if(a==="buy"){S.paywall=false;S.pay={kind:"pro",plan:d.p,m:"card",step:"pay"};await loadPayInfo()}
   else if(a==="partyx")S.party=null;
