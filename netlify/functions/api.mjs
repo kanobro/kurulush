@@ -19,6 +19,14 @@ const REPORTS = {
   "Спам": ["Оскорбления или клевета", "Реклама незаконной продукции", "Прочая реклама"],
   "Другое": [],
 };
+// жалобы на стартап (отдельный список причин; «Украли мою идею» — главная)
+const SREPORTS = {
+  "Украли мою идею": [],
+  "Мошенничество": ["Ложные финансовые обещания", "Сбор денег без проекта", "Выдача себя за другое лицо"],
+  "Незаконная деятельность": [],
+  "Спам или реклама": [],
+  "Другое": [],
+};
 const isPlat = (u) => String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => ckey(x.trim())).filter(Boolean).includes(ckey(u.contact));
 // Блокировка аккаунта администратором платформы: until = 0 — навсегда, иначе время окончания (мс)
 const BAN_DAYS = [1, 3, 7, 30, 0];
@@ -112,8 +120,10 @@ async function list(store, prefix) {
   const { blobs } = await store.list({ prefix });
   return (await Promise.all(blobs.map(async (b) => ({ key: b.key, v: await store.get(b.key, { type: "json" }) })))).filter((x) => x.v);
 }
-const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: okImg(u.photo), thumb: okImg(u.thumb), hasPw: !!u.pw, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [], orig: !!(u.orig && u.photo), lim: limInfo(u), gender: u.gender || null, byear: u.byear || null });
-const pubUser = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, about: u.about || "", photo: okImg(u.photo), links: u.links || [], pro: hasPro(u), pins: hasPro(u) ? u.pins || [] : [] });
+const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: okImg(u.photo), thumb: okImg(u.thumb), hasPw: !!u.pw, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [], orig: !!(u.orig && u.photo), lim: limInfo(u), gender: u.gender || null, byear: u.byear || null, verified: u.verified ? u.verified.at : null, vreq: u.vreq || null });
+const pubUser = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, about: u.about || "", photo: okImg(u.photo), links: u.links || [], pro: hasPro(u), pins: hasPro(u) ? u.pins || [] : [], verified: u.verified ? u.verified.at : null });
+// несколько аккаунтов с одного устройства (для админа): uid → id других аккаунтов, входивших с того же устройства (u.devs — хеши последних 5 устройств)
+function sameDev(users) { const byDev = new Map(), out = new Map(); for (const u of users) for (const h of u.devs || []) { if (!byDev.has(h)) byDev.set(h, new Set()); byDev.get(h).add(u.id); } for (const s of byDev.values()) if (s.size > 1) for (const id of s) { const o = out.get(id) || new Set(); for (const x of s) if (x !== id) o.add(x); out.set(id, o); } const r = new Map(); for (const [k, v] of out) r.set(k, [...v]); return r; }
 const lite = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, thumb: okImg(u.thumb), pro: hasPro(u) });
 const cleanUrl = (x) => {
   let t = String(x || "").trim().slice(0, 200); if (!t) return null;
@@ -248,8 +258,20 @@ async function route(req) {
     if (b.gender === "m" || b.gender === "f") u.gender = b.gender;
     { const y = Number(b.byear), ny = new Date().getFullYear(); if (Number.isInteger(y) && y >= ny - 100 && y <= ny - 10) u.byear = y; }
     if (b.password) { u.salt = salt; u.pw = hash(String(b.password), salt); }
+    // приглашение друга: ссылка #r=<id пригласившего> → +1 проект пригласившему (без Pro)
+    let refBy = null;
+    // защита от накрутки: +1 не даётся, если новый аккаунт создан с устройства пригласившего или с устройства, с которого уже регистрировали приглашённого
+    if (b.ref && /^[A-Za-z0-9_-]{4,40}$/.test(String(b.ref))) {
+      const ru = await U.get(String(b.ref), { type: "json" }), dh = b.device ? sha(String(b.device)) : "";
+      if (ru && ru.id !== id) {
+        if (dh && !(ru.devs || []).includes(dh) && !(await K.get("rdv:" + dh))) { refBy = ru.id; u.ref = ru.id; await K.set("rdv:" + dh, id); }
+        else { u.refx = ru.id; await K.set("refx:" + ru.id + ":" + id, String(Date.now())); } // не засчитано: то же устройство — админ видит отдельно
+      }
+    }
     await X.set(k, id);
-    return issue(u, b.device);
+    const res = await issue(u, b.device);
+    if (refBy && res.status === 200) { await K.set("ref:" + refBy + ":" + id, String(Date.now())); const r2 = await U.get(refBy, { type: "json" }); if (r2) { r2.refn = (r2.refn || 0) + 1; await U.setJSON(r2.id, r2); } await notify(refBy, "refok", { n: name }); }
+    return res;
   }
   if (p[0] === "login" && p[1] === "code" && m === "POST") {
     const email = clip(b.email, 80).toLowerCase();
@@ -319,12 +341,35 @@ async function route(req) {
     if (nw.length < 8 || nw.length > 200) return err("password");
     if (me.pw && !freshCode) {
       if (await lock("pw:" + me.id)) return err("locked", 429);
+      // забыли пароль: вместо старого пароля — код из письма (POST /me/pwcode)
+      if (b.code) { if (!isMail(me.contact) || !(await checkCode(String(me.contact).toLowerCase(), b.code))) { await lock("pw:" + me.id, false); return err("code", 401); } }
+      else
       if (!safeEq(hash(String(b.old || ""), me.salt), me.pw)) { await lock("pw:" + me.id, false); return err("old", 401); }
     }
     me.salt = rid(); me.pw = hash(nw, me.salt);
     me.tv = (me.tv || 0) + 1; // остальные устройства выходят
     await U.setJSON(me.id, me);
     return json({ token: sign(me), user: pub(me) });
+  }
+  if (p[0] === "me" && p[1] === "pwcode" && m === "POST") {
+    if (!isMail(me.contact)) return err("contact");
+    const st = await sendCode(String(me.contact).toLowerCase());
+    if (st === "wait") return err("wait", 429);
+    if (st !== "ok") return err(st, st === "mail_unavailable" ? 501 : 502);
+    return json({ ok: true });
+  }
+  // запрос галочки «Проверенный профиль»: только при полностью заполненном профиле, не чаще раза в сутки
+  if (p[0] === "me" && p[1] === "verifyreq" && m === "POST") {
+    if (me.verified) return err("already", 409);
+    if (!(me.thumb || me.photo) || !me.uname || !String(me.about || "").trim() || !(me.links || []).filter(Boolean).length) return err("incomplete");
+    if (me.vreq && Date.now() - me.vreq < DAY) return err("wait", 429);
+    me.vreq = Date.now(); await U.setJSON(me.id, me);
+    const txt = "Запрос на галочку «Проверенный профиль»: " + me.name + (me.uname ? " (@" + me.uname + ")" : "") + ". Профиль: https://kurulush.netlify.app/#u=" + me.id;
+    for (const c of String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean)) {
+      const a = await byContact(c);
+      if (a) await notify(a.id, "vreq", { n: me.name, uid: me.id }, isMail(c) ? txt : null);
+    }
+    return json({ ok: true, vreq: me.vreq });
   }
   if (p[0] === "me" && p[1] === "logoutall" && m === "POST") {
     me.tv = (me.tv || 0) + 1; me.devs = []; await U.setJSON(me.id, me);
@@ -339,7 +384,7 @@ async function route(req) {
   }
   if (p[0] === "me") {
     // ?lite=1 — без большого фото профиля (для опроса раз в 8 с; фото есть в первом запросе и на вкладке профиля)
-    if (m === "GET") return json({ admin: isPlat(me), user: new URL(req.url).searchParams.get("lite") ? { ...pub(me), photo: undefined } : pub(me), pwReset: freshCode, followers: (await keysOf(F, "f:" + me.id + ":")).length, following: (await keysOf(F, "g:" + me.id + ":")).length });
+    if (m === "GET") return json({ admin: isPlat(me), user: new URL(req.url).searchParams.get("lite") ? { ...pub(me), photo: undefined } : pub(me), pwReset: freshCode, refs: me.refn || 0, followers: (await keysOf(F, "f:" + me.id + ":")).length, following: (await keysOf(F, "g:" + me.id + ":")).length });
     if (m === "PUT") {
       if (b.name !== undefined) { const nn = clip(b.name, 40); if (nn) me.name = nn; }
       if (b.uname !== undefined) {
@@ -372,6 +417,9 @@ async function route(req) {
       for (const { key } of await list(F, "g:" + me.id + ":")) { await F.delete(key); await F.delete("f:" + key.split(":")[2] + ":" + me.id); }
       for (const { key } of await list(F, "f:" + me.id + ":")) { await F.delete(key); await F.delete("g:" + key.split(":")[2] + ":" + me.id); }
       await M.delete("uo/" + me.id);
+      if (me.ref) { await K.delete("ref:" + me.ref + ":" + me.id); const r2 = await U.get(me.ref, { type: "json" }); if (r2 && r2.refn > 0) { r2.refn--; await U.setJSON(r2.id, r2); } }
+      if (me.refx) await K.delete("refx:" + me.refx + ":" + me.id);
+      for (const k of [...(await keysOf(K, "ref:" + me.id + ":")), ...(await keysOf(K, "refx:" + me.id + ":"))]) await K.delete(k);
       for (const k of await keysOf(NT, me.id + ":")) await NT.delete(k);
       await upClean(true);
       await X.delete(ckey(me.contact)); if (me.uname) await UN.delete(me.uname); await U.delete(me.id);
@@ -432,7 +480,10 @@ async function route(req) {
   };
   const viewS = (s, mem) => {
     const s1 = { ...s, ph: okImg(s.ph), logo: okImg(s.logo) };
-    const base = s.own === me.id || mem.has(s.id) ? { ...s1, hasPay: !!(s.pay && s.pay.length) } : { ...s1, pay: undefined, chat: undefined, hasPay: !!(s.pay && s.pay.length) };
+    const ins = s.own === me.id || mem.has(s.id);
+    // «скрытое описание»: полное описание видят только создатель, принятые участники и администратор платформы
+    const hid = !!s.priv && !ins && !isPlat(me);
+    const base = ins ? { ...s1, hasPay: !!(s.pay && s.pay.length) } : { ...s1, pay: undefined, chat: undefined, hasPay: !!(s.pay && s.pay.length), full: hid ? undefined : s1.full, locked: hid || undefined };
     return { ...base, invs: (s.invs || []).filter((e) => s.own === me.id || e.uid === me.id || e.st === "confirmed") };
   };
   // bp = у автора есть Pro (для значка в ленте)
@@ -543,29 +594,35 @@ async function route(req) {
       return json({ ok: true });
     }
   }
+  // приглашённые пользователем (для админа): имя, дата регистрации
+  async function refList(uid, pre) { const out = []; for (const k of await keysOf(K, pre + uid + ":")) { const u = await U.get(k.split(":")[2], { type: "json" }); if (u) out.push({ ...lite(u), ts: u.ts || null }); } return out.sort((a, b) => (b.ts || 0) - (a.ts || 0)); }
   if (p[0] === "admin" && p[1] === "users" && m === "GET") {
     if (!isPlat(me)) return err("forbidden", 403);
     const f = String(new URL(req.url).searchParams.get("f") || "all"), now = Date.now(), days = { d1: 1, d7: 7, d30: 30 }[f];
-    let users = (await list(U, "")).map((x) => x.v);
+    const all = (await list(U, "")).map((x) => x.v), sm = sameDev(all), nm = new Map(all.map((u) => [u.id, u.name]));
+    let users = all;
     if (days) users = users.filter((u) => u.ts && now - u.ts <= days * DAY);
     else if (f === "pro") users = users.filter(hasPro);
     else if (f === "banned") users = users.filter((u) => banInfo(u));
-    users.sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    else if (f === "multi") users = users.filter((u) => (sm.get(u.id) || []).length);
+    const rc = new Map(); for (const k of await keysOf(K, "ref:")) { const r = k.split(":")[1]; rc.set(r, (rc.get(r) || 0) + 1); }
+    if (f === "refs") users = users.filter((u) => rc.get(u.id)).sort((a, b) => rc.get(b.id) - rc.get(a.id));
+    else users.sort((a, b) => (b.ts || 0) - (a.ts || 0));
     const via = (u) => (String(u.contact || "").startsWith("tg:") ? "telegram" : isMail(u.contact) ? (u.pw ? "email" : "google") : "phone");
-    return json({ users: users.slice(0, 500).map((u) => ({ ...lite(u), ts: u.ts || null, via: via(u), ban: banInfo(u), plat: isPlat(u), proInfo: hasPro(u) ? { plan: u.pro, until: u.proUntil || null } : null })) });
+    return json({ users: users.slice(0, 500).map((u) => ({ ...lite(u), ts: u.ts || null, via: via(u), ban: banInfo(u), plat: isPlat(u), proInfo: hasPro(u) ? { plan: u.pro, until: u.proUntil || null } : null, same: (sm.get(u.id) || []).map((id) => nm.get(id) || "?"), refs: rc.get(u.id) || 0 })) });
   }
   if (p[0] === "admin" && p[1] === "stats" && m === "GET") {
     if (!isPlat(me)) return err("forbidden", 403);
-    const now = Date.now(), users = (await list(U, "")).map((x) => x.v), sts = (await list(S, "")).map((x) => x.v);
+    const now = Date.now(), users = (await list(U, "")).map((x) => x.v), sts = (await list(S, "")).map((x) => x.v), sm = sameDev(users);
     const since = (d) => users.filter((u) => u.ts && now - u.ts <= d * DAY).length;
     const pays = (await list(PAY, "p:")).map((x) => x.v), ok = pays.filter((x) => x.st === "approved");
     const buys = { approved: ok.length, pending: pays.filter((x) => x.st === "pending").length, sum: +ok.reduce((s, x) => s + (Number(x.amount) || 0), 0).toFixed(2), pro: ok.filter((x) => x.kind === "pro").length, promo: ok.filter((x) => x.kind === "promo").length, d30: ok.filter((x) => (x.at || x.ts) && now - (x.at || x.ts) <= 30 * DAY).length };
-    return json({ users: users.length, d1: since(1), d7: since(7), d30: since(30), pro: users.filter(hasPro).length, banned: users.filter((u) => banInfo(u)).length, startups: sts.length, startups7: sts.filter((s) => s.ts && now - s.ts <= 7 * DAY).length, buys });
+    return json({ users: users.length, d1: since(1), d7: since(7), d30: since(30), pro: users.filter(hasPro).length, banned: users.filter((u) => banInfo(u)).length, multi: users.filter((u) => (sm.get(u.id) || []).length).length, refs: (await keysOf(K, "ref:")).length, startups: sts.length, startups7: sts.filter((s) => s.ts && now - s.ts <= 7 * DAY).length, buys });
   }
   if (p[0] === "reports" && m === "GET") {
     if (!isPlat(me)) return err("forbidden", 403);
     const rows = (await list(RP, "r:")).map((x) => x.v).sort((a, b) => b.ts - a.ts).slice(0, 100), out = [];
-    for (const r of rows) { const [a1, t1] = await Promise.all([U.get(r.by, { type: "json" }), U.get(r.target, { type: "json" })]); out.push({ ...r, by: a1 ? lite(a1) : { name: "удалён" }, target: t1 ? { ...lite(t1), ban: banInfo(t1), lim: limInfo(t1), plat: isPlat(t1) } : { name: "удалён" } }); }
+    for (const r of rows) { const [a1, t1] = await Promise.all([U.get(r.by, { type: "json" }), U.get(r.target, { type: "json" })]); const s9 = r.sid ? await S.get(r.sid, { type: "json" }) : null; out.push({ ...r, sgone: !!r.sid && !s9, sts: s9 ? s9.ts : null, by: a1 ? lite(a1) : { name: "удалён" }, target: t1 ? { ...lite(t1), ban: banInfo(t1), lim: limInfo(t1), plat: isPlat(t1) } : { name: "удалён" } }); }
     return json({ reports: out });
   }
   if (p[0] === "invites" && p[1] && p[2] === "accept" && m === "POST") {
@@ -628,6 +685,14 @@ async function route(req) {
       delete t.lim; await U.setJSON(t.id, t);
       return json({ ok: true });
     }
+    // «Проверенный профиль»: ставит только администратор платформы после личной встречи
+    if (p[2] === "verify" && (m === "POST" || m === "DELETE")) {
+      if (!isPlat(me)) return err("forbidden", 403);
+      if (m === "DELETE") { delete t.verified; await U.setJSON(t.id, t); return json({ ok: true }); }
+      t.verified = { at: Date.now(), by: me.id }; delete t.vreq; await U.setJSON(t.id, t);
+      await notify(t.id, "verok", {}, "Ваш профиль получил галочку «Проверенный профиль» ✓ — команда Kurulush подтвердила вашу личность.");
+      return json({ ok: true, verified: t.verified.at });
+    }
     if (p[2] === "pro" && m === "DELETE") {
       if (!isPlat(me)) return err("forbidden", 403);
       t.pro = null; t.proUntil = null; await U.setJSON(t.id, t);
@@ -666,7 +731,7 @@ async function route(req) {
     }
     if (!p[2] && m === "GET") {
       const mem0 = await memberSet(); const projects = await withPC((await list(S, "")).map((x) => viewS(x.v, mem0)).filter((x) => x.own === t.id).sort((a, b) => b.ts - a.ts));
-      return json({ user: pubUser(t), projects, followers: (await keysOf(F, "f:" + t.id + ":")).length, following: (await keysOf(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), lim: limInfo(t), plat: isPlat(t), proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null } : {}) });
+      return json({ user: pubUser(t), projects, followers: (await keysOf(F, "f:" + t.id + ":")).length, following: (await keysOf(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), lim: limInfo(t), plat: isPlat(t), vreq: t.vreq || null, proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null, same: await (async () => { const all = (await list(U, "")).map((x) => x.v), ids = sameDev(all).get(t.id) || []; return all.filter((u) => ids.includes(u.id)).map(lite); })(), invited: await refList(t.id, "ref:"), invitedX: await refList(t.id, "refx:") } : {}) });
     }
   }
 
@@ -736,11 +801,12 @@ async function route(req) {
       if (m === "POST") {
         if (myLim) return limErr(myLim);
         const own = (await list(S, "")).filter((x) => x.v.own === me.id).length;
-        if (own >= 1 && !hasPro(me)) return err("pro_required", 402);
+        // бесплатно: 1 проект + по 1 за каждого приглашённого друга; Pro — без ограничений
+        if (own >= 1 && !hasPro(me) && own >= 1 + (me.refn || 0)) return err("pro_required", 402);
         const title = clip(b.title, 40), short = clip(b.short, 80);
         const look = (Array.isArray(b.look) ? b.look : []).slice(0, 8).map((x) => clip(x, 30)).filter(Boolean);
         if (!title || !short || !clip(b.full, 2000) || !look.length || !CATS.includes(b.cat)) return err("fields");
-        const s = { id: rid(), title, short, full: clip(b.full, 2000), look, by: me.name, ph: me.thumb || null, own: me.id, members: 0, promo: null, ts: Date.now(), cat: b.cat, city: clip(b.city, 40), links: (Array.isArray(b.links) ? b.links : []).slice(0, 10).map(cleanUrl).filter(Boolean).slice(0, linkCap(me)), media: [], chat: defChat(),
+        const s = { id: rid(), title, short, full: clip(b.full, 2000), priv: !!b.priv, look, by: me.name, ph: me.thumb || null, own: me.id, members: 0, promo: null, ts: Date.now(), cat: b.cat, city: clip(b.city, 40), links: (Array.isArray(b.links) ? b.links : []).slice(0, 10).map(cleanUrl).filter(Boolean).slice(0, linkCap(me)), media: [], chat: defChat(),
           pay: [] };
         s.pay = await cleanPay(b.pay, s.id, []);
         await S.setJSON(s.id, s);
@@ -749,6 +815,14 @@ async function route(req) {
     }
     const sid = p[1], s = await S.get(sid, { type: "json" });
     if (!s) return err("notfound", 404);
+    if (p[2] === "report" && m === "POST") {
+      if (s.own === me.id) return err("own");
+      const cat = String(b.cat || ""), sub1 = String(b.sub || "");
+      if (!Object.prototype.hasOwnProperty.call(SREPORTS, cat)) return err("cat");
+      if (SREPORTS[cat].length && sub1 && !SREPORTS[cat].includes(sub1)) return err("sub");
+      await RP.setJSON("r:" + String(Date.now()).padStart(13, "0") + ":" + rid(), { by: me.id, target: s.own, sid: s.id, stitle: s.title, cat, sub: sub1, comment: clip(b.comment, 500), ts: Date.now() });
+      return json({ ok: true });
+    }
     if (!p[2] && m === "DELETE") { if (s.own !== me.id && !isPlat(me)) return err("forbidden", 403); await delStartup(sid); return json({ ok: true }); }
     if (!p[2] && m === "PUT") {
       if (s.own !== me.id) return err("forbidden", 403);
@@ -762,6 +836,7 @@ async function route(req) {
       if (b.look !== undefined) { const v = (Array.isArray(b.look) ? b.look : []).slice(0, 8).map((x) => clip(x, 30)).filter(Boolean); if (!v.length) return err("fields"); s.look = v; }
       if (b.cat !== undefined) { if (!CATS.includes(b.cat)) return err("fields"); s.cat = b.cat; }
       if (b.city !== undefined) s.city = clip(b.city, 40);
+      if (b.priv !== undefined) s.priv = !!b.priv;
       if (b.logo !== undefined) { const lg = String(b.logo || ""); s.logo = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/.test(lg) && lg.length < 40000 ? lg : null; }
       await S.setJSON(sid, s);
       return json({ startup: s });
@@ -939,7 +1014,10 @@ async function route(req) {
       const members = [];
       for (const id of ids) { const u = await U.get(id, { type: "json" }); if (u) members.push({ ...lite(u), owner: id === s.own, admin: (ch.admins || []).includes(id) }); }
       const pins = (ch.pins || []).map((k) => msgs.find((x) => x.k === k)).filter(Boolean);
-      return json({ title: s.title, meta: { desc: ch.desc, photo: okImg(ch.photo), logo: okImg(s.logo), perm: ch.perm, slow: ch.slow }, members, messages: msgs, pins, owner, admin, mute: !!(await K.get("mute:" + me.id + ":" + sid)) });
+      // «прочитано» в группе: самое позднее время, когда кто-то из ДРУГИХ участников открывал чат
+      const rdAll = await Promise.all(ids.filter((id) => id !== me.id).map((id) => K.get("seen:" + id + ":" + sid)));
+      const peerRd = Math.max(0, ...rdAll.map((v) => Number(v) || 0));
+      return json({ peerRd, title: s.title, meta: { desc: ch.desc, photo: okImg(ch.photo), logo: okImg(s.logo), perm: ch.perm, slow: ch.slow }, members, messages: msgs, pins, owner, admin, mute: !!(await K.get("mute:" + me.id + ":" + sid)) });
     }
     if (sub === "messages" && m === "POST") {
       if (myLim) return limErr(myLim);
@@ -1235,8 +1313,11 @@ async function route(req) {
       const pins = pk.map((k) => rows.find((x) => x.k === k)).filter(Boolean);
       // открыл чат — всё прочитано
       const mine = await I.get(me.id + ":" + cid, { type: "json" });
-      if (mine && mine.unread) { mine.unread = 0; await I.setJSON(me.id + ":" + cid, mine); }
-      return json({ messages: rows, pins, gone: !!dA.gone });
+      // «прочитано»: время, до которого я прочитал (пишем только если появились новые сообщения — экономим запись)
+      const lastTs = rows.length ? rows[rows.length - 1].ts || 0 : 0;
+      if (mine && (mine.unread || (mine.rd || 0) < lastTs)) { mine.unread = 0; mine.rd = Date.now(); await I.setJSON(me.id + ":" + cid, mine); }
+      const peer = dA.other ? await I.get(dA.other.id + ":" + cid, { type: "json" }) : null;
+      return json({ messages: rows, pins, gone: !!dA.gone, peerRd: (peer && peer.rd) || 0 });
     }
     if (p[2] === "messages" && m === "POST") {
       if (myLim) return limErr(myLim);
