@@ -1184,7 +1184,8 @@ async function act(a,d){
   else if(a==="invadd"){S.ivid=d.id;S.sheet="invadd"}
   else if(a==="invsave"){const u=($("#iv-u")||{}).value||"",am=(($("#iv-a")||{}).value||"").replace(",","."),cur=($("#iv-c")||{}).value||"сом";if(!u.trim())return err("Укажите юзернейм инвестора");if(!(Number(am)>0))return err("Введите сумму");const r=await api("POST","startups/"+S.ivid+"/investments",{uname:u,amount:Number(am),cur,note:(($("#iv-n")||{}).value||"").trim()});if(r.status===404)return err("Пользователь с таким юзернеймом не найден");if(!r.ok){net(r);return err("Не удалось сохранить: проверьте данные")}S.sheet=null;await loadAll();T="Вложение отмечено, инвестор получит запрос на подтверждение"}
   else if(a==="invdel"){const t=S.nav[S.nav.length-1],r=await api("DELETE","startups/"+t[1]+"/investments/"+d.id);net(r);if(r.ok){await loadAll();T="Запись удалена"}}
-  else if(a==="invok"||a==="invno"){const r=await api("POST","startups/"+d.sid+"/investments/"+d.id+"/"+(a==="invok"?"confirm":"reject"));net(r);await loadAll();T=a==="invok"?"Вложение подтверждено":"Запись отклонена"}
+  else if(a==="invok"||a==="invno"){const ok=a==="invok",keep=S.pinv;S.pinv=S.pinv.filter(e=>e.id!==d.id);const x=find(d.sid),e0=x&&(x.invs||[]).find(e=>e.id===d.id),st0=e0&&e0.st;if(e0)e0.st=ok?"confirmed":"rejected";render();toast(ok?"Вложение подтверждено":"Запись отклонена");
+    const r=await api("POST","startups/"+d.sid+"/investments/"+d.id+"/"+(ok?"confirm":"reject"));if(!r.ok){S.pinv=keep;if(e0)e0.st=st0;net(r);render();toast("Не удалось — попробуйте ещё раз");return}loadAll().then(()=>render());return}
   else if(a==="pinv")pushNav(["v"]);
   else if(a==="gomy"){TABST.profile={nav:S.nav,uview:S.uview,chatsv:S.chatsv,ulist:S.ulist,priv:S.priv,sl:S.sl,chat:null,gc:null,ginfo:false};S.nav=[];S.chatsv=false;S.ulist=null;S.tab="startups";S.myTab=d.m}
   else if(a==="attach"){S.attTo="g";S.sheet="attach"}
@@ -1211,7 +1212,9 @@ async function act(a,d){
   else if(a==="slx")S.sl=null;
   else if(a==="reports"){pushNav(["p"]);S.rlist=null;render();const r=await api("GET","reports");S.rlist=r.ok&&r.d.reports||[]}
   else if(a==="user"){if(d.id===S.user.id){S.nav=[];S.chatsv=false;S.reqv=false;S.gc=null;S.gd=null;S.ginfo=false;S.chat=null;S.ulist=null;S.sheet=null;S.priv=false;S.tab="profile";refreshMe()}else{S.ulist=null;pushNav(["u",d.id]);S.uview=null;S.psort="new";render();const r=await api("GET","users/"+d.id);if(r.ok)S.uview=r.d;else{S.nav.pop();toast("Профиль не найден")}}}
-  else if(a==="follow"){const id=S.uview.user.id,r=await api(S.uview.isFollowing?"DELETE":"POST","users/"+id+"/follow");net(r);const q=await api("GET","users/"+id);if(q.ok)S.uview=q.d}
+  else if(a==="follow"){const U=S.uview,id=U.user.id,was=U.isFollowing;U.isFollowing=!was;U.followers=Math.max(0,(U.followers||0)+(was?-1:1));render();
+    const r=await api(was?"DELETE":"POST","users/"+id+"/follow");if(!r.ok){U.isFollowing=was;U.followers=Math.max(0,(U.followers||0)+(was?1:-1));net(r);render();toast("Не удалось — попробуйте ещё раз");return}
+    api("GET","users/"+id).then(q=>{if(q.ok&&S.uview&&S.uview.user.id===id){S.uview=q.d;render()}});return}
   else if(a==="psort")S.psort=d.m;
   else if(a==="dm"){S.chat="dm_"+[S.user.id,S.uview.user.id].sort().join("_");S.dmName=S.uview.user.name;S.dmPh=S.uview.user.photo||null;S.msgs=[];S.cdraft=DRF["c:"+S.chat]||"";S.cbot=true;render();await loadMsgs()}
   else if(a==="zoom"){S.zoom=d.w==="me"?(S.user.photo?"me":null):(S.uview&&S.uview.user.photo?"u":null)}
@@ -1300,7 +1303,9 @@ async function act(a,d){
   else if(a==="gkickok"){const r=await api("POST","gchat/"+S.gc+"/kick",{uid:d.id});net(r);S.cf=null;await loadG();T="Участник исключён"}
   else if(a==="gleave")S.cf={h:"Выйти из чата и проекта?",p:"Вы перестанете быть участником проекта и потеряете доступ к его чату и реквизитам. Чтобы вернуться, придётся подать заявку снова.",b:"Выйти",a:"gleaveok"};
   else if(a==="gleaveok"){const sid=S.gc;await api("DELETE","startups/"+sid+"/join");S.cf=null;S.gc=null;S.gd=null;S.ginfo=false;S.nav=[];await loadAll();T="Вы вышли из проекта"}
-  else if(a==="join"){const has=S.joined.includes(d.id)||S.pending.includes(d.id);const r=await api(has?"DELETE":"POST","startups/"+d.id+"/join");net(r);if(r.ok&&!has)T="Заявка отправлена";await loadAll()}
+  else if(a==="join"){const has=S.joined.includes(d.id)||S.pending.includes(d.id),kj=S.joined,kp=S.pending;
+    if(has){S.joined=S.joined.filter(x=>x!==d.id);S.pending=S.pending.filter(x=>x!==d.id)}else S.pending=[...S.pending,d.id];render();if(!has)toast("Заявка отправлена");
+    const r=await api(has?"DELETE":"POST","startups/"+d.id+"/join");if(!r.ok){S.joined=kj;S.pending=kp;net(r);render();toast("Не удалось — попробуйте ещё раз");return}loadAll().then(()=>render());return}
   else if(a==="reqs"){pushNav(["r",d.sid||""]);loadAll().then(()=>render())}
   else if(a==="reqsx")S.nav.pop();
   else if(a==="reqok"||a==="reqno"){
