@@ -532,6 +532,11 @@ function snowStart(){if(SNOW)return;const c=document.createElement("canvas");c.i
     const dark=document.documentElement.dataset.theme==="dark";g.fillStyle=dark?"rgba(255,255,255,.85)":"rgba(150,190,235,.85)";
     for(const f of fl){f.y+=f.v*dt;f.w+=f.s*dt;f.x+=Math.sin(f.w)*14*dt;if(f.y>H+6){f.y=-6;f.x=Math.random()*W}if(f.x<-6)f.x=W+6;if(f.x>W+6)f.x=-6;g.beginPath();g.arc(f.x,f.y,f.r,0,6.283);g.fill()}};
   SNOW={c,raf:requestAnimationFrame(step),fit};window.addEventListener("resize",fit)}
+/* Жест «назад» (свайп от края на iPhone, кнопка «Назад»): браузер показывает застывший снимок страницы со снежинками,
+   а после жеста живой снег «прыгал». Теперь на время жеста снег плавно гаснет и потом плавно возвращается */
+let SNHT=0;function snowHush(ms){const c=document.getElementById("hfx");if(!c)return;c.style.transition="opacity .12s";c.style.opacity="0";clearTimeout(SNHT);SNHT=setTimeout(()=>{SNHT=0;const n=document.getElementById("hfx");if(n){n.style.transition="opacity .6s";n.style.opacity=""}},ms||450)}
+document.addEventListener("touchstart",e=>{const x=e.touches&&e.touches[0]&&e.touches[0].clientX;if(x!=null&&x<24)snowHush(900)},{passive:true});
+document.addEventListener("touchend",()=>{if(SNHT)snowHush(350)},{passive:true});
 function snowStop(){if(!SNOW)return;cancelAnimationFrame(SNOW.raf);window.removeEventListener("resize",SNOW.fit);SNOW.c.remove();SNOW=null}
 let HOLA="";
 function holApply(){const h=holCur(),r=document.documentElement,k=h?h.id:"";if(k!==HOLA){HOLA=k;r.dataset.hol=k;if(h)r.style.setProperty("--ac",h.c);else r.style.removeProperty("--ac")}
@@ -1063,7 +1068,8 @@ const layerDepth=()=>S.step!=="main"||S.ban?0:TABH.length+S.nav.length+[S.chatsv
 let HD=0,HSKIP=0;
 function histSync(){if(TG)return;const d=layerDepth();try{if(HD<d){while(HD<d){history.pushState({ku:HD+1},"");HD++}}else if(HD>d){HSKIP++;history.go(d-HD);HD=d}}catch(e){}}
 function goBack(){if(S.mview)return act("mvx",{});if(S.crop)return act("cropx",{});if(S.zoom)return act("zoomx",{});if(S.edit&&!S.nav.length&&!S.sheet)return act("canceledit",{});const tg=tgBackTarget();if(tg)tg.click();else if(S.step==="main"&&TABH.length)act("tab",{t:TABH.pop(),hb:1})}
-window.addEventListener("popstate",()=>{if(HSKIP>0){HSKIP--;return}if(HD>0)HD--;goBack()});
+try{history.scrollRestoration="manual"}catch(e){}
+window.addEventListener("popstate",()=>{snowHush(450);if(HSKIP>0){HSKIP--;return}if(HD>0)HD--;goBack()});
 /* Живые эмодзи не перезапускаются при перерисовке: старая картинка переносится в новую разметку */
 function keepAni(box,fn){const old=new Map();box.querySelectorAll("img[data-ak]").forEach(i=>{if(/\.webp$/.test(i.src)||i.classList.contains("wig"))old.set(i.dataset.ak,i)});fn();if(old.size)box.querySelectorAll("img[data-ak]").forEach(n=>{const o=old.get(n.dataset.ak);if(o&&o!==n&&o.src===n.src){o.classList.remove("pop1");n.replaceWith(o)}})}
 /* Плавающая подсветка в нижнем меню и в переключателях (как на iPhone) */
