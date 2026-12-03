@@ -120,7 +120,10 @@ const cleanUrl = (x) => {
 };
 const clip = (s, n) => String(s ?? "").trim().slice(0, n);
 
-export default async (req) => {
+// context.waitUntil: письма отправляются после ответа, пользователь не ждёт почту
+let CTX = null;
+export default async (req, context) => {
+  CTX = context || null;
   try { return await route(req); } catch (e) { return err("server", 500); }
 };
 
@@ -135,7 +138,10 @@ async function route(req) {
   const notify = async (uid, k, d, mailText) => {
     if (!uid) return;
     try { await NT.setJSON(uid + ":" + String(Date.now()).padStart(13, "0") + ":" + rid(), { k, ...d, ts: Date.now() }); } catch {}
-    if (mailText) { try { const u = await U.get(uid, { type: "json" }); if (u && isMail(u.contact)) await mail(u.contact, mailText + "\n\nОткройте Kurulush: https://kurulush.netlify.app", "Kurulush: " + mailText.slice(0, 60)); } catch {} }
+    if (mailText) {
+      const job = (async () => { try { const u = await U.get(uid, { type: "json" }); if (u && isMail(u.contact)) await mail(u.contact, mailText + "\n\nОткройте Kurulush: https://kurulush.netlify.app", "Kurulush: " + mailText.slice(0, 60)); } catch {} })();
+      if (CTX && typeof CTX.waitUntil === "function") CTX.waitUntil(job); else await job;
+    }
   };
   const blockedEither = async (a1, b1) => !!(await BL.get("b:" + a1 + ":" + b1)) || !!(await BL.get("b:" + b1 + ":" + a1));
 
@@ -344,14 +350,12 @@ async function route(req) {
   }
   if (p[0] === "requests" && m === "GET") {
     const out = [];
-    for (const { v: s } of await list(S, "")) {
-      if (s.own !== me.id) continue;
-      for (const { key, v } of await list(J, "s:" + s.id + ":")) {
-        if (v.st !== "pending") continue;
+    await Promise.all((await list(S, "")).filter(({ v: s }) => s.own === me.id).map(async ({ v: s }) => {
+      await Promise.all((await list(J, "s:" + s.id + ":")).filter(({ v }) => v.st === "pending").map(async ({ key, v }) => {
         const u = await U.get(key.split(":")[2], { type: "json" });
         if (u) out.push({ sid: s.id, title: s.title, uid: u.id, name: u.name, role: u.role, about: u.about || "", photo: u.thumb || null, ts: v.ts });
-      }
-    }
+      }));
+    }));
     return json({ requests: out.sort((a, b) => b.ts - a.ts) });
   }
 
