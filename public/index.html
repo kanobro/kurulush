@@ -1303,7 +1303,12 @@ async function act(a,d){
   else if(a==="join"){const has=S.joined.includes(d.id)||S.pending.includes(d.id);const r=await api(has?"DELETE":"POST","startups/"+d.id+"/join");net(r);if(r.ok&&!has)T="Заявка отправлена";await loadAll()}
   else if(a==="reqs"){pushNav(["r",d.sid||""]);loadAll().then(()=>render())}
   else if(a==="reqsx")S.nav.pop();
-  else if(a==="reqok"||a==="reqno"){const r=await api("POST","startups/"+d.sid+"/requests/"+d.uid+"/"+(a==="reqok"?"accept":"reject"));net(r);await loadAll();T=a==="reqok"?"Заявка принята":"Заявка отклонена"}
+  else if(a==="reqok"||a==="reqno"){
+    // заявка исчезает сразу, сервер подтверждает в фоне; при ошибке — возвращается
+    const ok=a==="reqok",keep=S.reqs,x=find(d.sid);S.reqs=S.reqs.filter(q=>!(q.sid===d.sid&&q.uid===d.uid));if(ok&&x)x.members=(x.members||0)+1;render();toast(ok?"Заявка принята":"Заявка отклонена");
+    const r=await api("POST","startups/"+d.sid+"/requests/"+d.uid+"/"+(ok?"accept":"reject"));
+    if(!r.ok&&r.status!==404){S.reqs=keep;if(ok&&x)x.members=Math.max(0,(x.members||1)-1);net(r);render();toast("Не удалось — попробуйте ещё раз");return}
+    loadAll().then(()=>render());return}
   else if(a==="mytab")S.myTab=d.m;
   else if(a==="publish"){
     if(startsOwn()>=1&&!S.user.pro){S.paywall=true;render();return}
