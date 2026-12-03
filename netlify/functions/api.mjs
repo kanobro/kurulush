@@ -612,23 +612,16 @@ async function route(req) {
       if (!Object.prototype.hasOwnProperty.call(REPORTS, cat)) return err("cat");
       if (REPORTS[cat].length && !REPORTS[cat].includes(sub1)) return err("sub");
       await RP.setJSON("r:" + String(Date.now()).padStart(13, "0") + ":" + rid(), { by: me.id, target: t.id, cat, sub: sub1, comment: clip(b.comment, 500), ts: Date.now() });
-      // ограничение на 24 часа; один и тот же человек может продлить его не чаще раза в сутки
-      const trusted = isPlat(me) || ((!me.ts || Date.now() - me.ts > 3 * DAY) && !myLim);
-      if (!isPlat(t) && trusted) {
-        const rk = "rpl:" + me.id + ":" + t.id, last = Number(await K.get(rk)) || 0;
-        // защита от массовых жалоб: один человек может ограничить не больше 3 разных людей за сутки
-        const ck = "rpn:" + me.id, mine = ((await K.get(ck, { type: "json" })) || []).filter((x) => Date.now() - x < DAY);
-        if (Date.now() - last > DAY && mine.length < 3) {
-          await K.set(rk, String(Date.now())); await K.setJSON(ck, [...mine, Date.now()]);
-          // сколько РАЗНЫХ людей пожаловались за 30 дней: 1–2 → 1 день, 3–4 → 3 дня, 5 и больше → 7 дней
-          const hk = "rph:" + t.id, hist = ((await K.get(hk, { type: "json" })) || []).filter((x) => Date.now() - x.ts < 30 * DAY && x.by !== me.id);
-          hist.push({ by: me.id, ts: Date.now() }); await K.setJSON(hk, hist);
-          const n = hist.length, days = n >= 5 ? 7 : n >= 3 ? 3 : 1;
-          const until = Math.max(Date.now() + days * DAY, (t.lim && t.lim.until) || 0);
-          t.lim = { until, at: Date.now(), by: me.id, n }; await U.setJSON(t.id, t);
-        }
-      }
+      // жалоба только записывается; ограничение ставит администратор вручную (POST /users/:id/lim)
       return json({ ok: true });
+    }
+    if (p[2] === "lim" && m === "POST") {
+      if (!isPlat(me)) return err("forbidden", 403);
+      if (t.id === me.id || isPlat(t)) return err("own");
+      const days = Number(b.days);
+      if (![1, 3, 7, 30].includes(days)) return err("days");
+      t.lim = { until: Date.now() + days * DAY, at: Date.now(), by: me.id, adm: true }; await U.setJSON(t.id, t);
+      return json({ ok: true, lim: limInfo(t) });
     }
     if (p[2] === "lim" && m === "DELETE") {
       if (!isPlat(me)) return err("forbidden", 403);
