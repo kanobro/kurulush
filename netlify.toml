@@ -1,3 +1,13 @@
 [build]
   publish = "public"
   functions = "netlify/functions"
+
+# Защитные заголовки. Встраивать сайт в чужие страницы нельзя (защита от clickjacking);
+# разрешён только сам сайт и Telegram (Mini App в Telegram Web открывается во фрейме).
+[[headers]]
+  for = "/*"
+  [headers.values]
+    Content-Security-Policy = "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
+    X-Content-Type-Options = "nosniff"
+    Referrer-Policy = "strict-origin-when-cross-origin"
+    Permissions-Policy = "geolocation=(), microphone=(), camera=(self)"
