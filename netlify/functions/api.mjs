@@ -331,6 +331,9 @@ async function route(req) {
   }
   // один запрос вместо восьми: всё, что приложение обновляет раз в 8 секунд (меньше запусков функции = меньше расход кредитов Netlify)
   if (p[0] === "sync" && m === "GET" && !req.headers.get("x-ku-sync")) {
+    // «в сети»: отметка последнего появления (пишем не чаще раза в минуту, отдельно от профиля — чтобы не затирать его правки)
+    const lsNow = Date.now(), lsOld = Number(await K.get("ls:" + me.id)) || 0;
+    if (lsNow - lsOld > 60000) await K.set("ls:" + me.id, String(lsNow));
     const base = new URL(req.url).origin, hd = new Headers(req.headers); hd.set("x-ku-sync", "1");
     const paths = ["startups", "joins", "chats", "requests", "investments/pending", "me?lite=1", "notifs", "events"];
     const r = await Promise.all(paths.map(async (x) => { try { const rs = await route(new Request(base + "/api/" + x, { headers: hd })); return [rs.status, await rs.json().catch(() => null)]; } catch { return [500, null]; } }));
@@ -422,7 +425,7 @@ async function route(req) {
       for (const k of [...(await keysOf(K, "ref:" + me.id + ":")), ...(await keysOf(K, "refx:" + me.id + ":"))]) await K.delete(k);
       for (const k of await keysOf(NT, me.id + ":")) await NT.delete(k);
       await upClean(true);
-      await X.delete(ckey(me.contact)); if (me.uname) await UN.delete(me.uname); await U.delete(me.id);
+      await X.delete(ckey(me.contact)); if (me.uname) await UN.delete(me.uname); await K.delete("ls:" + me.id); await U.delete(me.id);
       return json({ ok: true });
     }
   }
@@ -731,7 +734,7 @@ async function route(req) {
     }
     if (!p[2] && m === "GET") {
       const mem0 = await memberSet(); const projects = await withPC((await list(S, "")).map((x) => viewS(x.v, mem0)).filter((x) => x.own === t.id).sort((a, b) => b.ts - a.ts));
-      return json({ user: pubUser(t), projects, followers: (await keysOf(F, "f:" + t.id + ":")).length, following: (await keysOf(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), lim: limInfo(t), plat: isPlat(t), vreq: t.vreq || null, proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null, same: await (async () => { const all = (await list(U, "")).map((x) => x.v), ids = sameDev(all).get(t.id) || []; return all.filter((u) => ids.includes(u.id)).map(lite); })(), invited: await refList(t.id, "ref:"), invitedX: await refList(t.id, "refx:") } : {}) });
+      return json({ user: pubUser(t), ls: Number(await K.get("ls:" + t.id)) || 0, projects, followers: (await keysOf(F, "f:" + t.id + ":")).length, following: (await keysOf(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), lim: limInfo(t), plat: isPlat(t), vreq: t.vreq || null, proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null, same: await (async () => { const all = (await list(U, "")).map((x) => x.v), ids = sameDev(all).get(t.id) || []; return all.filter((u) => ids.includes(u.id)).map(lite); })(), invited: await refList(t.id, "ref:"), invitedX: await refList(t.id, "refx:") } : {}) });
     }
   }
 
@@ -1017,6 +1020,8 @@ async function route(req) {
       // «прочитано» в группе: самое позднее время, когда кто-то из ДРУГИХ участников открывал чат
       const rdAll = await Promise.all(ids.filter((id) => id !== me.id).map((id) => K.get("seen:" + id + ":" + sid)));
       const peerRd = Math.max(0, ...rdAll.map((v) => Number(v) || 0));
+      const lsAll = await Promise.all(members.map((x) => K.get("ls:" + x.id)));
+      members.forEach((x, i) => { x.ls = Number(lsAll[i]) || 0; });
       return json({ peerRd, title: s.title, meta: { desc: ch.desc, photo: okImg(ch.photo), logo: okImg(s.logo), perm: ch.perm, slow: ch.slow }, members, messages: msgs, pins, owner, admin, mute: !!(await K.get("mute:" + me.id + ":" + sid)) });
     }
     if (sub === "messages" && m === "POST") {
@@ -1163,8 +1168,9 @@ async function route(req) {
     await C.setJSON(cid + ":" + String(ts).padStart(13, "0") + ":" + rid(), msg);
     const last = (msg.text || (msg.att ? "📎 " + msg.att.name : msg.poll ? "📊 " + msg.poll.q : "")).slice(0, 60);
     const entry = (partner) => ({ cid, title: d.title || (partner ? partner.name : "Пользователь"), with: d.title ? (partner ? partner.name : "Пользователь") : "Личные сообщения", wid: partner ? partner.id : null, last, ts });
-    await I.setJSON(me.id + ":" + cid, { ...entry(d.other), unread: 0 });
-    if (d.other) { const prev = await I.get(d.other.id + ":" + cid, { type: "json" }); await I.setJSON(d.other.id + ":" + cid, { ...entry(me), unread: ((prev && prev.unread) || 0) + 1 }); }
+    // rd (когда человек последний раз читал чат) не стираем: отправитель прочитал всё до своего сообщения, у получателя остаётся прежнее
+    await I.setJSON(me.id + ":" + cid, { ...entry(d.other), unread: 0, rd: ts });
+    if (d.other) { const prev = await I.get(d.other.id + ":" + cid, { type: "json" }); await I.setJSON(d.other.id + ":" + cid, { ...entry(me), unread: ((prev && prev.unread) || 0) + 1, rd: (prev && prev.rd) || 0 }); }
   };
   const copyAtt = async (att, owner) => {
     if (!att) return null;
@@ -1257,7 +1263,7 @@ async function route(req) {
         return { sid: s0.id, title: s0.title, photo: okImg(s0.chat && s0.chat.photo) || okImg(s0.logo), last: last ? (last.text || (last.att ? last.att.name : last.poll ? "📊 " + last.poll.q : "")).slice(0, 60) : "", ts: last ? last.ts : s0.ts, unread: muted ? 0 : fresh.length, mention: fresh.filter((x) => (x.mn || []).includes(me.id)).length, muted };
       }))).filter(Boolean);
       // фото и актуальное имя собеседника в личных чатах
-      await Promise.all(rows.map(async (r) => { if (!r.wid) return; const pu = await U.get(r.wid, { type: "json" }); if (pu) { r.wph = okImg(pu.thumb); if (String(r.cid).startsWith("dm_")) r.title = pu.name; } else r.gone = true; }));
+      await Promise.all(rows.map(async (r) => { if (!r.wid) return; const [pu, lsv] = await Promise.all([U.get(r.wid, { type: "json" }), K.get("ls:" + r.wid)]); if (pu) { r.wph = okImg(pu.thumb); r.ls = Number(lsv) || 0; if (String(r.cid).startsWith("dm_")) r.title = pu.name; } else r.gone = true; }));
       return json({ chats: rows, groups: groups.sort((a, b) => b.ts - a.ts) });
     }
     const cid = p[1];
@@ -1317,7 +1323,8 @@ async function route(req) {
       const lastTs = rows.length ? rows[rows.length - 1].ts || 0 : 0;
       if (mine && (mine.unread || (mine.rd || 0) < lastTs)) { mine.unread = 0; mine.rd = Date.now(); await I.setJSON(me.id + ":" + cid, mine); }
       const peer = dA.other ? await I.get(dA.other.id + ":" + cid, { type: "json" }) : null;
-      return json({ messages: rows, pins, gone: !!dA.gone, peerRd: (peer && peer.rd) || 0 });
+      const peerLs = dA.other ? Number(await K.get("ls:" + dA.other.id)) || 0 : 0;
+      return json({ messages: rows, pins, gone: !!dA.gone, peerRd: (peer && peer.rd) || 0, peerLs });
     }
     if (p[2] === "messages" && m === "POST") {
       if (myLim) return limErr(myLim);
