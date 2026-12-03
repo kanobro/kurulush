@@ -307,6 +307,13 @@ async function route(req) {
     if (!data) return err("notfound", 404);
     return new Response(data, { headers: { "content-type": "image/jpeg", "cache-control": "private, no-store", "x-content-type-options": "nosniff" } });
   }
+  // один запрос вместо восьми: всё, что приложение обновляет раз в 8 секунд (меньше запусков функции = меньше расход кредитов Netlify)
+  if (p[0] === "sync" && m === "GET" && !req.headers.get("x-ku-sync")) {
+    const base = new URL(req.url).origin, hd = new Headers(req.headers); hd.set("x-ku-sync", "1");
+    const paths = ["startups", "joins", "chats", "requests", "investments/pending", "me?lite=1", "notifs", "events"];
+    const r = await Promise.all(paths.map(async (x) => { try { const rs = await route(new Request(base + "/api/" + x, { headers: hd })); return [rs.status, await rs.json().catch(() => null)]; } catch { return [500, null]; } }));
+    return json({ r });
+  }
   if (p[0] === "me" && p[1] === "password" && m === "PUT") {
     const nw = String(b.password || "");
     if (nw.length < 8 || nw.length > 200) return err("password");
@@ -331,7 +338,8 @@ async function route(req) {
     return json({ pins: me.pins });
   }
   if (p[0] === "me") {
-    if (m === "GET") return json({ admin: isPlat(me), user: pub(me), pwReset: freshCode, followers: (await keysOf(F, "f:" + me.id + ":")).length, following: (await keysOf(F, "g:" + me.id + ":")).length });
+    // ?lite=1 — без большого фото профиля (для опроса раз в 8 с; фото есть в первом запросе и на вкладке профиля)
+    if (m === "GET") return json({ admin: isPlat(me), user: new URL(req.url).searchParams.get("lite") ? { ...pub(me), photo: undefined } : pub(me), pwReset: freshCode, followers: (await keysOf(F, "f:" + me.id + ":")).length, following: (await keysOf(F, "g:" + me.id + ":")).length });
     if (m === "PUT") {
       if (b.name !== undefined) { const nn = clip(b.name, 40); if (nn) me.name = nn; }
       if (b.uname !== undefined) {
@@ -814,7 +822,7 @@ async function route(req) {
         const type = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"].includes(b.type) ? b.type : null;
         if (!type) return err("type", 400);
         const buf = Buffer.from(String(b.data || ""), "base64");
-        if (!buf.length || buf.length > 3 * 1024 * 1024) return err("size", 413);
+        if (!buf.length || buf.length > 4 * 1024 * 1024) return err("size", 413);
         if (!(await upAllow(buf.length))) return err("quota", 429);
         const id = rid(), name = clip(b.name, 100) || "file";
         await M.set("pb/" + id, buf); await M.setJSON("pm/" + id, { sid, type, name });
@@ -838,7 +846,7 @@ async function route(req) {
         const type = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"].includes(b.type) ? b.type : null;
         if (!type) return err("type", 400);
         const buf = Buffer.from(String(b.data || ""), "base64");
-        if (!buf.length || buf.length > 3 * 1024 * 1024) return err("size", 413);
+        if (!buf.length || buf.length > 4 * 1024 * 1024) return err("size", 413);
         if (!(await upAllow(buf.length))) return err("quota", 429);
         const id = rid(), name = clip(b.name, 100) || list[i].name || "file";
         await M.set("pb/" + id, buf); await M.setJSON("pm/" + id, { sid, type, name });
@@ -981,7 +989,7 @@ async function route(req) {
       if (!owner && !ch.perm.media) return err("media_off", 403);
       const name = clip(b.name, 100) || "file";
       const buf = Buffer.from(String(b.data || ""), "base64");
-      if (!buf.length || buf.length > 3 * 1024 * 1024) return err("size", 413);
+      if (!buf.length || buf.length > 4 * 1024 * 1024) return err("size", 413);
       if (!(await upAllow(buf.length))) return err("quota", 429);
       const type = MEDIA_OK.includes(b.type) ? b.type : "application/octet-stream";
       const id = rid();
@@ -1191,7 +1199,7 @@ async function route(req) {
       if (myLim) return limErr(myLim);
       const name = clip(b.name, 100) || "file";
       const buf = Buffer.from(String(b.data || ""), "base64");
-      if (!buf.length || buf.length > 3 * 1024 * 1024) return err("size", 413);
+      if (!buf.length || buf.length > 4 * 1024 * 1024) return err("size", 413);
       if (!(await upAllow(buf.length))) return err("quota", 429);
       const type = MEDIA_OK.includes(b.type) ? b.type : "application/octet-stream";
       const id = rid();
