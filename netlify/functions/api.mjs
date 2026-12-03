@@ -1114,7 +1114,33 @@ async function route(req) {
       return json({ ok: true });
     }
     if (sub === "mute" && m === "POST") { if (b.mute) await K.set("mute:" + me.id + ":" + sid, "1"); else await K.delete("mute:" + me.id + ":" + sid); return json({ ok: true }); }
-    if (sub === "seen" && m === "POST") { await K.set("seen:" + me.id + ":" + sid, String(Date.now())); return json({ ok: true }); }
+    if (sub === "seen" && m === "POST") {
+      const now = Date.now(), t = Number(b.t) || 0;
+      await K.set("seen:" + me.id + ":" + sid, String(now));
+      // история прочтений (для «Кто прочитал»): новая отметка, только если появились сообщения новее прошлой
+      if (t) {
+        const h = (await K.get("seenh:" + me.id + ":" + sid, { type: "json" })) || [];
+        if (!h.length || h[h.length - 1] < t) await K.setJSON("seenh:" + me.id + ":" + sid, [...h, now].slice(-60));
+      }
+      return json({ ok: true });
+    }
+    // «Кто прочитал» своё сообщение (как в Telegram): участники и время прочтения
+    if (sub === "reads" && m === "GET") {
+      const k = String(new URL(req.url).searchParams.get("k") || "");
+      if (!k.startsWith("g:" + sid + ":")) return err("bad", 400);
+      const msg = await C.get(k, { type: "json" });
+      if (!msg) return err("notfound", 404);
+      if (msg.from !== me.id) return err("forbidden", 403);
+      const ids = [s.own, ...(await list(J, "s:" + sid + ":")).filter((x) => x.v.st === "ok").map((x) => x.key.split(":")[2])].filter((id) => id !== me.id);
+      const rows = await Promise.all(ids.map(async (id) => {
+        const [u, sv, h] = await Promise.all([U.get(id, { type: "json" }), K.get("seen:" + id + ":" + sid), K.get("seenh:" + id + ":" + sid, { type: "json" })]);
+        if (!u || (Number(sv) || 0) < msg.ts) return u ? { id, name: u.name, thumb: okImg(u.thumb), at: -1 } : null;
+        const at = (h || []).find((x) => x >= msg.ts) || 0;
+        return { id, name: u.name, thumb: okImg(u.thumb), at };
+      }));
+      const all = rows.filter(Boolean);
+      return json({ read: all.filter((x) => x.at >= 0).sort((a, b2) => (b2.at || 0) - (a.at || 0)), unread: all.filter((x) => x.at < 0).length });
+    }
     if (sub === "admin" && m === "POST") {
       if (!owner) return err("forbidden", 403);
       const t = String(b.uid || "");
@@ -1189,8 +1215,12 @@ async function route(req) {
     const last = (msg.text || (msg.att ? "📎 " + msg.att.name : msg.poll ? "📊 " + msg.poll.q : "")).slice(0, 60);
     const entry = (partner) => ({ cid, title: d.title || (partner ? partner.name : "Пользователь"), with: d.title ? (partner ? partner.name : "Пользователь") : "Личные сообщения", wid: partner ? partner.id : null, last, ts });
     // rd (когда человек последний раз читал чат) не стираем: отправитель прочитал всё до своего сообщения, у получателя остаётся прежнее
-    await I.setJSON(me.id + ":" + cid, { ...entry(d.other), unread: 0, rd: ts });
-    if (d.other) { const prev = await I.get(d.other.id + ":" + cid, { type: "json" }); await I.setJSON(d.other.id + ":" + cid, { ...entry(me), unread: ((prev && prev.unread) || 0) + 1, rd: (prev && prev.rd) || 0 }); }
+    // rdh — история прочтений (для «Прочитано в …»); ответил на непрочитанное = прочитал сейчас
+    const pm = await I.get(me.id + ":" + cid, { type: "json" });
+    let rdh = (pm && pm.rdh) || [];
+    if (pm && pm.unread) rdh = [...rdh, ts].slice(-60);
+    await I.setJSON(me.id + ":" + cid, { ...entry(d.other), unread: 0, rd: ts, rdh });
+    if (d.other) { const prev = await I.get(d.other.id + ":" + cid, { type: "json" }); await I.setJSON(d.other.id + ":" + cid, { ...entry(me), unread: ((prev && prev.unread) || 0) + 1, rd: (prev && prev.rd) || 0, rdh: (prev && prev.rdh) || [] }); }
   };
   const copyAtt = async (att, owner) => {
     if (!att) return null;
@@ -1360,10 +1390,10 @@ async function route(req) {
       const mine = await I.get(me.id + ":" + cid, { type: "json" });
       // «прочитано»: время, до которого я прочитал (пишем только если появились новые сообщения — экономим запись)
       const lastTs = rows.length ? rows[rows.length - 1].ts || 0 : 0;
-      if (mine && (mine.unread || (mine.rd || 0) < lastTs)) { mine.unread = 0; mine.rd = Date.now(); await I.setJSON(me.id + ":" + cid, mine); }
+      if (mine && (mine.unread || (mine.rd || 0) < lastTs)) { mine.unread = 0; mine.rd = Date.now(); mine.rdh = [...(mine.rdh || []), mine.rd].slice(-60); await I.setJSON(me.id + ":" + cid, mine); }
       const peer = dA.other ? await I.get(dA.other.id + ":" + cid, { type: "json" }) : null;
       const peerLs = dA.other ? Number(await K.get("ls:" + dA.other.id)) || 0 : 0;
-      return json({ messages: rows, pins, pinBy, gone: !!dA.gone, peerRd: (peer && peer.rd) || 0, peerLs });
+      return json({ messages: rows, pins, pinBy, gone: !!dA.gone, peerRd: (peer && peer.rd) || 0, peerRdh: (peer && peer.rdh) || [], peerLs });
     }
     if (p[2] === "messages" && m === "POST") {
       if (myLim) return limErr(myLim);
