@@ -38,8 +38,13 @@ const banErr = (bi) => new Response(JSON.stringify({ error: "banned", until: bi.
 const pollView = (pl, uid) => {
   const votes = pl.votes || {};
   const opts = pl.opts.map((t, i) => { const vs = Object.values(votes).filter((v) => v.s.includes(i)); return { t, n: vs.length, names: pl.anon ? undefined : vs.map((v) => v.n).slice(0, 20) }; });
-  return { q: pl.q, opts, total: Object.keys(votes).length, anon: pl.anon, multi: pl.multi, mine: (votes[uid] || { s: [] }).s };
+  return { q: pl.q, opts, total: Object.keys(votes).length, anon: pl.anon, multi: pl.multi, mine: (votes[uid] || { s: [] }).s, end: pl.end || 0, closed: !!(pl.end && Date.now() >= pl.end) };
 };
+// срок голосования: h часов от сейчас (до 30 дней); 0 — без срока
+const pollEnd = (h) => { const n = Number(h) || 0; return n > 0 ? Date.now() + Math.min(n, 720) * 3600000 : 0; };
+// закреп на время: 1 ч / 1 день / неделя; 0 — навсегда. Истёкшие закрепы просто не показываются
+const pinUntil = (h) => ([1, 24, 168].includes(Number(h)) ? Date.now() + Number(h) * 3600000 : 0);
+const pinAlive = (pb, k) => !(pb && pb[k] && pb[k].until && pb[k].until <= Date.now());
 const MEDIA_OK = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"];
 const UN_RE = /^[a-z0-9_]{3,20}$/;
 const st = (n) => (globalThis.__store ? globalThis.__store(n) : getStore({ name: n, consistency: "strong" }));
@@ -1016,13 +1021,14 @@ async function route(req) {
       const ids = [s.own, ...(await list(J, "s:" + sid + ":")).filter((x) => x.v.st === "ok").map((x) => x.key.split(":")[2])];
       const members = [];
       for (const id of ids) { const u = await U.get(id, { type: "json" }); if (u) members.push({ ...lite(u), owner: id === s.own, admin: (ch.admins || []).includes(id) }); }
-      const pins = (ch.pins || []).map((k) => msgs.find((x) => x.k === k)).filter(Boolean);
+      const pins = (ch.pins || []).filter((k) => pinAlive(ch.pinBy, k)).map((k) => msgs.find((x) => x.k === k)).filter(Boolean);
       // «прочитано» в группе: самое позднее время, когда кто-то из ДРУГИХ участников открывал чат
       const rdAll = await Promise.all(ids.filter((id) => id !== me.id).map((id) => K.get("seen:" + id + ":" + sid)));
       const peerRd = Math.max(0, ...rdAll.map((v) => Number(v) || 0));
       const lsAll = await Promise.all(members.map((x) => K.get("ls:" + x.id)));
       members.forEach((x, i) => { x.ls = Number(lsAll[i]) || 0; });
-      return json({ peerRd, title: s.title, meta: { desc: ch.desc, photo: okImg(ch.photo), logo: okImg(s.logo), perm: ch.perm, slow: ch.slow }, members, messages: msgs, pins, owner, admin, mute: !!(await K.get("mute:" + me.id + ":" + sid)) });
+      const pinBy = {}; pins.forEach((x) => { if (ch.pinBy && ch.pinBy[x.k]) pinBy[x.k] = ch.pinBy[x.k]; });
+      return json({ peerRd, pinBy, title: s.title, meta: { desc: ch.desc, photo: okImg(ch.photo), logo: okImg(s.logo), perm: ch.perm, slow: ch.slow }, members, messages: msgs, pins, owner, admin, mute: !!(await K.get("mute:" + me.id + ":" + sid)) });
     }
     if (sub === "messages" && m === "POST") {
       if (myLim) return limErr(myLim);
@@ -1038,7 +1044,7 @@ async function route(req) {
       if (b.poll) {
         const q = clip(b.poll.q, 200), opts = (Array.isArray(b.poll.opts) ? b.poll.opts : []).map((x) => clip(x, 100)).filter(Boolean).slice(0, 10);
         if (!q || opts.length < 2) return err("poll");
-        poll = { q, opts, anon: b.poll.anon !== false, multi: !!b.poll.multi, votes: {} };
+        poll = { q, opts, anon: b.poll.anon !== false, multi: !!b.poll.multi, votes: {}, end: pollEnd(b.poll.h) };
       }
       if (!text && !att && !poll) return err("text");
       if (!owner) {
@@ -1095,11 +1101,14 @@ async function route(req) {
       if (!admin) return err("forbidden", 403);
       const k = String(b.k || "");
       if (!k.startsWith("g:" + sid + ":")) return err("key");
-      ch.pins = (ch.pins || []).filter((x) => x !== k);
+      ch.pinBy = ch.pinBy || {};
+      ch.pins = (ch.pins || []).filter((x) => x !== k && pinAlive(ch.pinBy, x));
+      Object.keys(ch.pinBy).forEach((x) => { if (!ch.pins.includes(x)) delete ch.pinBy[x]; });
       if (b.pin) {
         ch.pins = [...ch.pins, k].slice(-5);
+        ch.pinBy[k] = { n: me.name, id: me.id, at: Date.now(), until: pinUntil(b.h) };
         const ts2 = Date.now();
-        await C.setJSON("g:" + sid + ":" + String(ts2).padStart(13, "0") + ":" + rid(), { from: "sys", sys: true, name: "", text: me.name + " закрепил(а) сообщение", ts: ts2, att: null, mn: [], re: null });
+        await C.setJSON("g:" + sid + ":" + String(ts2).padStart(13, "0") + ":" + rid(), { from: "sys", sys: true, pin: 1, pn: me.name, name: "", text: me.name + " закрепил(а) сообщение", ts: ts2, att: null, mn: [], re: null });
       }
       s.chat = ch; await S.setJSON(sid, s);
       return json({ ok: true });
@@ -1117,12 +1126,23 @@ async function route(req) {
       s.chat = ch; await S.setJSON(sid, s);
       return json({ ok: true });
     }
+    if (sub === "polltime" && m === "POST") {
+      const k = String(b.k || "");
+      if (!k.startsWith("g:" + sid + ":")) return err("key");
+      const msg = await C.get(k, { type: "json" });
+      if (!msg || !msg.poll) return err("notfound", 404);
+      if (msg.from !== me.id && !admin) return err("forbidden", 403);
+      msg.poll.end = Number(b.h) === -1 ? Date.now() : pollEnd(b.h);
+      await C.setJSON(k, msg);
+      return json({ ok: true });
+    }
     if (sub === "vote" && m === "POST") {
       const k = String(b.k || "");
       if (!k.startsWith("g:" + sid + ":")) return err("key");
       const msg = await C.get(k, { type: "json" });
       if (!msg || !msg.poll) return err("notfound", 404);
       let sel = [...new Set((Array.isArray(b.sel) ? b.sel : []).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x < msg.poll.opts.length))];
+      if (msg.poll.end && Date.now() >= msg.poll.end) return err("closed", 403);
       if (!msg.poll.multi) sel = sel.slice(0, 1);
       msg.poll.votes = msg.poll.votes || {};
       if (sel.length) msg.poll.votes[me.id] = { s: sel, n: me.name }; else delete msg.poll.votes[me.id];
@@ -1296,9 +1316,26 @@ async function route(req) {
     if (p[2] === "pin" && m === "POST") {
       const k = String(b.k || "");
       if (!k.startsWith(cid + ":") || !(await C.get(k, { type: "json" }))) return err("key");
-      const pins = ((await K.get("dmpins:" + cid, { type: "json" })) || []).filter((x) => x !== k);
+      const pb = (await K.get("dmpinby:" + cid, { type: "json" })) || {}, pb2 = {};
+      const pins = ((await K.get("dmpins:" + cid, { type: "json" })) || []).filter((x) => x !== k && pinAlive(pb, x));
       if (b.pin) pins.push(k);
       await K.setJSON("dmpins:" + cid, pins.slice(-5));
+      // кто, когда и до какого времени закрепил (только для текущих закрепов)
+      pins.slice(-5).forEach((x) => { if (pb[x]) pb2[x] = pb[x]; });
+      if (b.pin) pb2[k] = { n: me.name, id: me.id, at: Date.now(), until: pinUntil(b.h) };
+      await K.setJSON("dmpinby:" + cid, pb2);
+      // в переписке появляется строка «Имя закрепил(а) сообщение» (как в группах)
+      if (b.pin) { const ts2 = Date.now(); await C.setJSON(cid + ":" + String(ts2).padStart(13, "0") + ":" + rid(), { from: "sys", sys: true, pin: 1, pn: me.name, text: me.name + " закрепил(а) сообщение", ts: ts2 }); }
+      return json({ ok: true });
+    }
+    if (p[2] === "polltime" && m === "POST") {
+      const k = String(b.k || "");
+      if (!k.startsWith(cid + ":")) return err("key");
+      const msg = await C.get(k, { type: "json" });
+      if (!msg || !msg.poll) return err("notfound", 404);
+      if (msg.from !== me.id) return err("forbidden", 403);
+      msg.poll.end = Number(b.h) === -1 ? Date.now() : pollEnd(b.h);
+      await C.setJSON(k, msg);
       return json({ ok: true });
     }
     if (p[2] === "vote" && m === "POST") {
@@ -1307,6 +1344,7 @@ async function route(req) {
       const msg = await C.get(k, { type: "json" });
       if (!msg || !msg.poll) return err("notfound", 404);
       let sel = [...new Set((Array.isArray(b.sel) ? b.sel : []).map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x < msg.poll.opts.length))];
+      if (msg.poll.end && Date.now() >= msg.poll.end) return err("closed", 403);
       if (!msg.poll.multi) sel = sel.slice(0, 1);
       msg.poll.votes = msg.poll.votes || {};
       if (sel.length) msg.poll.votes[me.id] = { s: sel, n: me.name }; else delete msg.poll.votes[me.id];
@@ -1316,7 +1354,8 @@ async function route(req) {
     if (p[2] === "messages" && m === "GET") {
       const rows = (await getMany(C, (await keysOf(C, cid + ":")).slice(-300))).map((x) => ({ ...x.v, k: x.key, poll: x.v.poll ? pollView(x.v.poll, me.id) : undefined }));
       const pk = (await K.get("dmpins:" + cid, { type: "json" })) || [];
-      const pins = pk.map((k) => rows.find((x) => x.k === k)).filter(Boolean);
+      const pinBy = pk.length ? (await K.get("dmpinby:" + cid, { type: "json" })) || {} : {};
+      const pins = pk.filter((k) => pinAlive(pinBy, k)).map((k) => rows.find((x) => x.k === k)).filter(Boolean);
       // открыл чат — всё прочитано
       const mine = await I.get(me.id + ":" + cid, { type: "json" });
       // «прочитано»: время, до которого я прочитал (пишем только если появились новые сообщения — экономим запись)
@@ -1324,7 +1363,7 @@ async function route(req) {
       if (mine && (mine.unread || (mine.rd || 0) < lastTs)) { mine.unread = 0; mine.rd = Date.now(); await I.setJSON(me.id + ":" + cid, mine); }
       const peer = dA.other ? await I.get(dA.other.id + ":" + cid, { type: "json" }) : null;
       const peerLs = dA.other ? Number(await K.get("ls:" + dA.other.id)) || 0 : 0;
-      return json({ messages: rows, pins, gone: !!dA.gone, peerRd: (peer && peer.rd) || 0, peerLs });
+      return json({ messages: rows, pins, pinBy, gone: !!dA.gone, peerRd: (peer && peer.rd) || 0, peerLs });
     }
     if (p[2] === "messages" && m === "POST") {
       if (myLim) return limErr(myLim);
@@ -1340,7 +1379,7 @@ async function route(req) {
       if (b.poll) {
         const q = clip(b.poll.q, 200), opts = (Array.isArray(b.poll.opts) ? b.poll.opts : []).map((x) => clip(x, 100)).filter(Boolean).slice(0, 10);
         if (!q || opts.length < 2) return err("poll");
-        poll = { q, opts, anon: b.poll.anon !== false, multi: !!b.poll.multi, votes: {} };
+        poll = { q, opts, anon: b.poll.anon !== false, multi: !!b.poll.multi, votes: {}, end: pollEnd(b.poll.h) };
       }
       let re = null;
       if (b.re && String(b.re).startsWith(cid + ":")) { const rm = await C.get(String(b.re), { type: "json" }); if (rm) { const rn = rm.from === me.id ? me.name : (other && rm.from === other.id ? other.name : ""); re = { k: String(b.re), name: rn, text: String(rm.text || (rm.att ? rm.att.name : rm.poll ? rm.poll.q : "")).slice(0, 80) }; } }
