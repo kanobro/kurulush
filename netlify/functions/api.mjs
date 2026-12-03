@@ -286,7 +286,7 @@ async function route(req) {
     return json({ pins: me.pins });
   }
   if (p[0] === "me") {
-    if (m === "GET") return json({ admin: isPlat(me), user: pub(me), followers: (await list(F, "f:" + me.id + ":")).length, following: (await list(F, "g:" + me.id + ":")).length });
+    if (m === "GET") return json({ admin: isPlat(me), user: pub(me), followers: (await keysOf(F, "f:" + me.id + ":")).length, following: (await keysOf(F, "g:" + me.id + ":")).length });
     if (m === "PUT") {
       if (b.name !== undefined) { const nn = clip(b.name, 40); if (nn) me.name = nn; }
       if (b.uname !== undefined) {
@@ -613,7 +613,7 @@ async function route(req) {
     }
     if (!p[2] && m === "GET") {
       const mem0 = await memberSet(); const projects = (await list(S, "")).map((x) => viewS(x.v, mem0)).filter((x) => x.own === t.id).sort((a, b) => b.ts - a.ts);
-      return json({ user: pubUser(t), projects, followers: (await list(F, "f:" + t.id + ":")).length, following: (await list(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), lim: limInfo(t), plat: isPlat(t), proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null } : {}) });
+      return json({ user: pubUser(t), projects, followers: (await keysOf(F, "f:" + t.id + ":")).length, following: (await keysOf(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), lim: limInfo(t), plat: isPlat(t), proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null } : {}) });
     }
   }
 
@@ -655,7 +655,9 @@ async function route(req) {
     return err("notfound", 404);
   }
   if (p[0] === "notifs" && m === "GET") {
-    const own = (await list(NT, me.id + ":")).map((x) => ({ ...x.v, id: x.key })), all = (await list(NT, "all:")).map((x) => ({ ...x.v, id: x.key }));
+    const [ok1, ak1] = await Promise.all([keysOf(NT, me.id + ":"), keysOf(NT, "all:")]);
+    const [ownR, allR] = await Promise.all([getMany(NT, ok1.slice(-60)), getMany(NT, ak1.slice(-60))]);
+    const own = ownR.map((x) => ({ ...x.v, id: x.key })), all = allR.map((x) => ({ ...x.v, id: x.key }));
     const items = [...own, ...all].sort((a, b) => b.ts - a.ts).slice(0, 60);
     return json({ items, seen: Number(await K.get("nseen:" + me.id)) || 0 });
   }
@@ -674,7 +676,7 @@ async function route(req) {
   }
   if (p[0] === "startups") {
     if (!p[1]) {
-      if (m === "GET") { const mem1 = await memberSet(); return json({ startups: await withBp((await list(S, "")).map((x) => viewS(x.v, mem1)).sort((a, b) => b.ts - a.ts)) }); }
+      if (m === "GET") { const mem1 = await memberSet(); return json({ startups: (await list(S, "")).map((x) => viewS(x.v, mem1)).sort((a, b) => b.ts - a.ts) }); }
       if (m === "POST") {
         if (myLim) return limErr(myLim);
         const own = (await list(S, "")).filter((x) => x.v.own === me.id).length;
