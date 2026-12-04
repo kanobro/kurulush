@@ -579,13 +579,21 @@ async function route(req) {
   }
   if (p[0] === "pay" && p[1] === "info") {
     const stt = (await PAY.get("s:main", { type: "json" })) || {};
-    if (m === "GET") return json({ card: stt.card || "", rate: stt.rate || 0, hasQr: !!stt.qr });
+    // реквизиты для оплаты Pro/продвижения: карта, номер телефона (MBank/O!Bank), платёжные ссылки банков, криптокошелёк USDT
+    const payOut = () => ({ card: stt.card || "", rate: stt.rate || 0, hasQr: !!stt.qr, phone: stt.phone || "", mb: stt.mb || "", ob: stt.ob || "", crypto: stt.caddr ? { addr: stt.caddr, net: stt.cnet || "TRC20" } : null });
+    const httpsOnly = (v) => { const s = String(v || "").trim().slice(0, 400); return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : ""; };
+    if (m === "GET") return json(payOut());
     if (m === "PUT") {
       if (!isPlat(me)) return err("forbidden", 403);
       if (b.card !== undefined) stt.card = clip(b.card, 500);
       if (b.rate !== undefined) { const r = Number(b.rate); stt.rate = r > 0 && r <= 1000 ? r : 0; }
+      if (b.phone !== undefined) stt.phone = String(b.phone || "").replace(/[^\d+ ()-]/g, "").slice(0, 25);
+      if (b.mb !== undefined) stt.mb = httpsOnly(b.mb);
+      if (b.ob !== undefined) stt.ob = httpsOnly(b.ob);
+      if (b.caddr !== undefined) stt.caddr = String(b.caddr || "").replace(/[^A-Za-z0-9:_-]/g, "").slice(0, 120);
+      if (b.cnet !== undefined) stt.cnet = ["TRC20", "TON", "BEP20", "ERC20"].includes(b.cnet) ? b.cnet : "TRC20";
       await PAY.setJSON("s:main", stt);
-      return json({ card: stt.card || "", rate: stt.rate || 0, hasQr: !!stt.qr });
+      return json(payOut());
     }
   }
   if (p[0] === "pay" && p[1] === "qr") {
@@ -616,8 +624,10 @@ async function route(req) {
         const s2 = await S.get(sid2 || "x", { type: "json" });
         if (!PROMO[idx] || !s2 || s2.own !== me.id) return err("promo");
       }
-      const method = b.method === "qr" ? "qr" : b.method === "card" ? "card" : null;
+      const method = ["qr", "card", "crypto"].includes(b.method) ? b.method : null;
       if (!method) return err("method");
+      // крипта: без хеша транзакции админ не сможет найти перевод
+      if (method === "crypto" && String(b.comment || "").trim().length < 10) return err("tx");
       if ((await list(PAY, "p:")).filter((x) => x.v.uid === me.id && x.v.st === "pending").length >= 5) return err("limit", 429);
       let receipt = null;
       if (b.receipt) {
@@ -629,15 +639,64 @@ async function route(req) {
       await PAY.setJSON("p:" + String(pay.ts).padStart(13, "0") + ":" + pay.id, pay);
       return json({ payment: { ...pay, receipt: !!receipt } });
     }
+    // досрочная отмена Pro / продвижения: возврат за неиспользованные дни (деньги переводит админ вручную)
+    if (p[1] === "cancel" && (m === "GET" || m === "POST")) {
+      const q = m === "GET" ? Object.fromEntries(new URL(req.url).searchParams) : b;
+      const kind = q.kind === "pro" ? "pro" : q.kind === "promo" ? "promo" : null;
+      if (!kind) return err("kind");
+      let until = 0, s5 = null;
+      if (kind === "pro") { if (!hasPro(me)) return err("nothing", 409); until = me.proUntil || 0; }
+      else { s5 = await S.get(String(q.sid || "x"), { type: "json" }); if (!s5 || s5.own !== me.id) return err("notfound", 404); if (!s5.promo || s5.promo.until <= Date.now()) return err("nothing", 409); until = s5.promo.until; }
+      const recs = (await list(PAY, "p:")).filter((x) => x.v.uid === me.id && x.v.st === "approved" && x.v.kind === kind && !x.v.rf && (kind === "pro" || x.v.sid === s5.id)).sort((a, c) => (c.v.at || c.v.ts) - (a.v.at || a.v.ts));
+      let left = Math.max(0, until - Date.now()), amount = 0; const used = [];
+      for (const r of recs) {
+        if (left <= 0) break;
+        const len = (kind === "pro" ? (r.v.plan === "year" ? 365 : 30) : (PROMO[r.v.i] || [30])[0]) * DAY, cov = Math.min(left, len);
+        amount += (Number(r.v.amount) || 0) * cov / len; left -= cov; used.push(r);
+      }
+      amount = Math.floor(amount * 100) / 100;
+      const days = Math.ceil(Math.max(0, until - Date.now()) / DAY);
+      if (m === "GET") return json({ amount, days, until });
+      const to = clip(b.to, 200);
+      if (amount > 0 && !String(to || "").trim()) return err("to");
+      if (kind === "pro") { me.pro = null; me.proUntil = null; await U.setJSON(me.id, me); }
+      else await patchS(s5.id, (x) => { if (x.promo) x.promo.until = Date.now(); });
+      let rf = null;
+      if (amount > 0) {
+        rf = { id: rid(), uid: me.id, kind, sid: s5 ? s5.id : null, title: s5 ? s5.title : "", amount, days, to, pays: used.map((r) => r.v.id), st: "requested", ts: Date.now() };
+        await PAY.setJSON("r:" + String(rf.ts).padStart(13, "0") + ":" + rf.id, rf);
+        for (const r of used) { r.v.rf = rf.id; await PAY.setJSON(r.key, r.v); }
+        const txt = "Запрос на возврат $" + amount + ": " + me.name + " отменил(а) " + (kind === "pro" ? "Pro" : "продвижение «" + rf.title + "»") + ". Откройте Настройки → Платежи и реквизиты.";
+        for (const c of String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean)) {
+          const a = await byContact(c);
+          if (a) await notify(a.id, "rfreq", { n: me.name, a: "$" + amount }, isMail(c) ? txt : null);
+        }
+      }
+      return json({ ok: true, refund: rf });
+    }
+    // админ отметил, что деньги за отмену возвращены
+    if (p[1] === "refund" && p[2] && m === "POST") {
+      if (!isPlat(me)) return err("forbidden", 403);
+      const rec = (await list(PAY, "r:")).find((x) => x.v.id === p[2]);
+      if (!rec) return err("notfound", 404);
+      if (rec.v.st !== "requested") return err("done", 409);
+      rec.v.st = "done"; rec.v.by = me.id; rec.v.at = Date.now(); rec.v.note = clip(b.note, 200);
+      await PAY.setJSON(rec.key, rec.v);
+      await notify(rec.v.uid, "rfok", { a: "$" + rec.v.amount }, "Возврат $" + rec.v.amount + " отправлен на указанные вами реквизиты.");
+      return json({ ok: true });
+    }
     if (m === "GET" && p[1] === "mine") {
       const rows = (await list(PAY, "p:")).map((x) => x.v).filter((x) => x.uid === me.id).sort((a, b) => b.ts - a.ts).slice(0, 50);
-      return json({ payments: rows.map((x) => ({ ...x, receipt: !!x.receipt })) });
+      const rfs = (await list(PAY, "r:")).map((x) => x.v).filter((x) => x.uid === me.id).sort((a, b) => b.ts - a.ts).slice(0, 20);
+      return json({ payments: rows.map((x) => ({ ...x, receipt: !!x.receipt })), refunds: rfs });
     }
     if (m === "GET" && !p[1]) {
       if (!isPlat(me)) return err("forbidden", 403);
       const rows = (await list(PAY, "p:")).map((x) => x.v).sort((a, b) => b.ts - a.ts).slice(0, 100), out = [];
       for (const r of rows) { const u = await U.get(r.uid, { type: "json" }); let title = ""; if (r.sid) { const s3 = await S.get(r.sid, { type: "json" }); title = s3 ? s3.title : ""; } out.push({ ...r, receipt: !!r.receipt, user: u ? lite(u) : { name: "удалён" }, title }); }
-      return json({ payments: out });
+      const rfs = [];
+      for (const r of (await list(PAY, "r:")).map((x) => x.v).sort((a, b) => b.ts - a.ts).slice(0, 50)) { const u = await U.get(r.uid, { type: "json" }); rfs.push({ ...r, user: u ? lite(u) : { name: "удалён" } }); }
+      return json({ payments: out, refunds: rfs });
     }
     if (m === "GET" && p[1] && p[2] === "receipt") {
       const row = (await list(PAY, "p:")).map((x) => x.v).find((x) => x.id === p[1]);
@@ -697,6 +756,7 @@ async function route(req) {
     const since = (d) => users.filter((u) => u.ts && now - u.ts <= d * DAY).length;
     const pays = (await list(PAY, "p:")).map((x) => x.v), ok = pays.filter((x) => x.st === "approved");
     const buys = { approved: ok.length, pending: pays.filter((x) => x.st === "pending").length, sum: +ok.reduce((s, x) => s + (Number(x.amount) || 0), 0).toFixed(2), pro: ok.filter((x) => x.kind === "pro").length, promo: ok.filter((x) => x.kind === "promo").length, d30: ok.filter((x) => (x.at || x.ts) && now - (x.at || x.ts) <= 30 * DAY).length };
+    { const rfs = (await list(PAY, "r:")).map((x) => x.v); buys.refunded = +rfs.filter((x) => x.st === "done").reduce((s, x) => s + (Number(x.amount) || 0), 0).toFixed(2); buys.rfwait = rfs.filter((x) => x.st === "requested").length; }
     return json({ users: users.length, d1: since(1), d7: since(7), d30: since(30), pro: users.filter(hasPro).length, banned: users.filter((u) => banInfo(u)).length, multi: users.filter((u) => (sm.get(u.id) || []).length).length, refs: (await keysOf(K, "ref:")).length, startups: sts.length, startups7: sts.filter((s) => s.ts && now - s.ts <= 7 * DAY).length, buys });
   }
   if (p[0] === "reports" && m === "GET") {
@@ -728,7 +788,9 @@ async function route(req) {
     // ищем по справочнику (только ключи), карточки читаем лишь у первых 20 найденных
     const hits = (await dirSearch(q)).slice(0, 20);
     const us = await Promise.all(hits.map((h) => U.get(h.id, { type: "json" })));
-    return json({ users: us.filter(Boolean).map(lite) });
+    // fl = число подписчиков (для сортировки «популярные»)
+    const out = await Promise.all(us.filter(Boolean).map(async (u) => ({ ...lite(u), fl: (await keysOf(F, "f:" + u.id + ":")).length })));
+    return json({ users: out });
   }
   if (p[0] === "users" && p[1] && (p[2] === "followers" || p[2] === "following") && m === "GET") {
     const keys = await list(F, (p[2] === "followers" ? "f:" : "g:") + p[1] + ":");
@@ -880,7 +942,12 @@ async function route(req) {
   }
   if (p[0] === "startups") {
     if (!p[1]) {
-      if (m === "GET") { const mem1 = await memberSet(); return json({ startups: await withPC((await list(S, "")).map((x) => viewS(x.v, mem1)).sort((a, b) => b.ts - a.ts)) }); }
+      if (m === "GET") {
+        // vw = сколько разных людей открывали проект (для сортировки «популярные»); у старых проектов считаем один раз по аналитике
+        const all0 = await list(S, "");
+        await Promise.all(all0.filter((x) => x.v.vwf !== 1).map(async (x) => { const n = (await keysOf(AN, "u:" + x.v.id + ":")).length; x.v.vw = n; x.v.vwf = 1; await patchS(x.v.id, (y) => { y.vw = n; y.vwf = 1; }); }));
+        const mem1 = await memberSet(); return json({ startups: await withPC(all0.map((x) => viewS(x.v, mem1)).sort((a, b) => b.ts - a.ts)) });
+      }
       if (m === "POST") {
         if (myLim) return limErr(myLim);
         const own = (await list(S, "")).filter((x) => x.v.own === me.id).length;
@@ -951,7 +1018,7 @@ async function route(req) {
         // не больше 20 записей о вложениях в сутки от одного человека (каждая шлёт письмо — защита от спама и лимита Gmail)
         { const dk = "invd:" + me.id + ":" + new Date().toISOString().slice(0, 10), dn = Number(await K.get(dk)) || 0; if (dn >= 20) return err("wait", 429); await K.set(dk, String(dn + 1)); }
         const e = { id: rid(), uid: iu.id, name: iu.name, uname: iu.uname || null, amount: Math.round(amount * 100) / 100, cur, note: clip(b.note, 200), st: "pending", ts: Date.now() };
-        s.invs = [...(s.invs || []), e]; await S.setJSON(sid, s);
+        s.invs = [...(s.invs || []), e]; await patchS(sid, (x) => { x.invs = [...(x.invs || []), e]; });
         await notify(iu.id, "inv", { n: me.name, t: s.title, a: e.amount + " " + cur, sid }, me.name + " отметил(а), что вы вложили " + e.amount + " " + cur + " в проект «" + s.title + "». Подтвердите или отклоните запись в приложении: Мои стартапы → Подтвердить вложения.");
         return json({ invs: s.invs });
       }
@@ -959,13 +1026,17 @@ async function route(req) {
         const e = (s.invs || []).find((x) => x.id === p[3]);
         if (!e) return err("notfound", 404);
         if (e.uid !== me.id) return err("forbidden", 403);
-        e.st = p[4] === "confirm" ? "confirmed" : "rejected"; await S.setJSON(sid, s);
+        // ответить можно один раз (повторное нажатие не шлёт создателю второе уведомление)
+        if (e.st !== "pending") return json({ ok: true, st: e.st });
+        e.st = p[4] === "confirm" ? "confirmed" : "rejected";
+        // свежая копия проекта: не затираем правки создателя, сделанные в это же время
+        await patchS(sid, (x) => { const y = (x.invs || []).find((z) => z.id === e.id); if (y) y.st = e.st; });
         await notify(s.own, e.st === "confirmed" ? "invok" : "invno", { n: me.name, t: s.title, a: e.amount + " " + e.cur, sid });
         return json({ ok: true });
       }
       if (m === "DELETE" && p[3]) {
         if (s.own !== me.id) return err("forbidden", 403);
-        s.invs = (s.invs || []).filter((x) => x.id !== p[3]); await S.setJSON(sid, s);
+        s.invs = (s.invs || []).filter((x) => x.id !== p[3]); await patchS(sid, (x) => { x.invs = (x.invs || []).filter((y) => y.id !== p[3]); });
         return json({ invs: s.invs });
       }
     }
@@ -1082,6 +1153,7 @@ async function route(req) {
             const key = "v:" + sid + ":" + day, rec = (await AN.get(key, { type: "json" })) || { n: 0, r: {} };
             const std = ["Инвестор", "Бизнесмен", "Стартапер", "Сотрудник", "Студент"], rb = std.includes(me.role) ? me.role : "Другое";
             rec.n++; rec.r[rb] = (rec.r[rb] || 0) + 1; await AN.setJSON(key, rec);
+            if (!vr.n && s.vwf === 1) await patchS(sid, (x) => { x.vw = (x.vw || 0) + 1; }); // новый зритель — +1 к популярности
             vr.n++; vr.d = day;
           }
           vr.last = Date.now(); await AN.setJSON(vk, vr);
@@ -1401,8 +1473,15 @@ async function route(req) {
         if (!acc2) return err("forbidden", 403);
         if (msg.att && !acc2.owner && !acc2.s.chat.perm.media) return err("media_off", 403);
         if (!acc2.owner && acc2.s.chat.slow > 0) {
-          const last = Number(await K.get("ls:" + acc2.s.id + ":" + me.id)) || 0, wait = Math.ceil((last + acc2.s.chat.slow * 1000 - Date.now()) / 1000);
-          if (wait > 0) return json({ error: "slow", wait }, 429);
+          // пересылка нескольких сообщений за раз: медленный режим проверяется по первому, остальные (до 20, в течение 2 мин) идут следом
+          const bk = "fwb:" + acc2.s.id + ":" + me.id, bid = String(b.bid || "").slice(0, 40), bi = Number(b.bi) || 0;
+          const bt = bi > 0 && bid ? await K.get(bk, { type: "json" }) : null;
+          const inBatch = bt && bt.id === bid && bt.n < 20 && Date.now() - bt.at < 120000;
+          if (!inBatch) {
+            const last = Number(await K.get("ls:" + acc2.s.id + ":" + me.id)) || 0, wait = Math.ceil((last + acc2.s.chat.slow * 1000 - Date.now()) / 1000);
+            if (wait > 0) return json({ error: "slow", wait }, 429);
+          }
+          if (bid) await K.setJSON(bk, { id: bid, n: inBatch ? bt.n + 1 : 1, at: inBatch ? bt.at : Date.now() });
         }
         const att = await copyAtt(msg.att, acc2.s.id);
         if (att === "quota") return err("quota", 429);
