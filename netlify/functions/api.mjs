@@ -51,6 +51,30 @@ const st = (n) => (globalThis.__store ? globalThis.__store(n) : getStore({ name:
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { "content-type": "application/json" } });
 const err = (e, s = 400) => json({ error: e }, s);
 const rid = () => crypto.randomBytes(8).toString("hex");
+// Справочник для поиска людей: на каждого человека ОДИН пустой ключ "<id>.<hex(имя\nюзернейм)>" в хранилище udir.
+// Поиск читает только список ключей (1 запрос на 1000 человек), а не карточки всех пользователей.
+const hexs = (s) => Buffer.from(String(s), "utf8").toString("hex");
+async function dirPut(u) {
+  if (!u || !u.id) return;
+  const UD = st("udir"), nk = u.id + "." + hexs(String(u.name || "").toLowerCase().slice(0, 40) + "\n" + (u.uname || ""));
+  const old = await keysOf(UD, u.id + ".");
+  if (old.length === 1 && old[0] === nk) return;
+  for (const k of old) if (k !== nk) await UD.delete(k);
+  await UD.set(nk, "1");
+}
+async function dirDel(id) { const UD = st("udir"); for (const k of await keysOf(UD, id + ".")) await UD.delete(k); }
+async function dirSearch(q) {
+  const UD = st("udir");
+  // один раз заполняем справочник из уже существующих пользователей
+  if (!(await st("codes").get("udir:ok"))) { for (const { v } of await list(st("users"), "")) await dirPut(v); await st("codes").set("udir:ok", "1"); }
+  const out = [];
+  for (const k of await keysOf(UD, "")) {
+    const i = k.indexOf("."); if (i < 0) continue;
+    const [nm, un] = Buffer.from(k.slice(i + 1), "hex").toString("utf8").split("\n");
+    if ((un && un.includes(q)) || (nm || "").includes(q)) out.push({ id: k.slice(0, i), un: un || "" });
+  }
+  return out.sort((a, b) => (b.un.startsWith(q) ? 1 : 0) - (a.un.startsWith(q) ? 1 : 0));
+}
 const ckey = (c) => (String(c).startsWith("tg:") ? "tg:" + String(c).slice(3).replace(/\D/g, "") : String(c).includes("@") ? String(c).trim().toLowerCase() : String(c).replace(/\D/g, ""));
 // Telegram Mini App: проверка подписи initData ботом (TELEGRAM_BOT_TOKEN), см. core.telegram.org/bots/webapps
 function tgVerify(initData) {
@@ -125,7 +149,7 @@ async function list(store, prefix) {
   const { blobs } = await store.list({ prefix });
   return (await Promise.all(blobs.map(async (b) => ({ key: b.key, v: await store.get(b.key, { type: "json" }) })))).filter((x) => x.v);
 }
-const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: okImg(u.photo), thumb: okImg(u.thumb), hasPw: !!u.pw, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [], orig: !!(u.orig && u.photo), lim: limInfo(u), gender: u.gender || null, byear: u.byear || null, verified: u.verified ? u.verified.at : null, vreq: u.vreq || null });
+const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: okImg(u.photo), thumb: okImg(u.thumb), hasPw: !!u.pw, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [], orig: !!(u.orig && u.photo), lim: limInfo(u), gender: u.gender || null, byear: u.byear || null, verified: u.verified ? u.verified.at : null, vreq: u.vreq || null, hideLs: !!u.hideLs });
 const pubUser = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, about: u.about || "", photo: okImg(u.photo), links: u.links || [], pro: hasPro(u), pins: hasPro(u) ? u.pins || [] : [], verified: u.verified ? u.verified.at : null });
 // несколько аккаунтов с одного устройства (для админа): uid → id других аккаунтов, входивших с того же устройства (u.devs — хеши последних 5 устройств)
 function sameDev(users) { const byDev = new Map(), out = new Map(); for (const u of users) for (const h of u.devs || []) { if (!byDev.has(h)) byDev.set(h, new Set()); byDev.get(h).add(u.id); } for (const s of byDev.values()) if (s.size > 1) for (const id of s) { const o = out.get(id) || new Set(); for (const x of s) if (x !== id) o.add(x); out.set(id, o); } const r = new Map(); for (const [k, v] of out) r.set(k, [...v]); return r; }
@@ -188,7 +212,7 @@ async function route(req) {
     if (!safeEq(rec.h, sha(String(code || "").trim()))) { rec.tries++; await K.setJSON("c:" + email, rec); return false; }
     rec.exp = 0; await K.setJSON("c:" + email, rec); return true;
   };
-  const issue = async (u, dev, f) => { const bi = !isPlat(u) && banInfo(u); if (bi) return banErr(bi); trust(u, dev); await U.setJSON(u.id, u); return json({ token: sign(u, f), user: pub(u) }); };
+  const issue = async (u, dev, f) => { const bi = !isPlat(u) && banInfo(u); if (bi) return banErr(bi); trust(u, dev); await U.setJSON(u.id, u); await dirPut(u); return json({ token: sign(u, f), user: pub(u) }); };
   // ограничение частоты по IP (проверка «есть ли аккаунт» и т. п.)
   const ip = () => String(req.headers.get("x-nf-client-connection-ip") || req.headers.get("x-forwarded-for") || "").split(",")[0].trim() || "?";
   const ipLimit = async (k, max, win) => { const key = "ip:" + k + ":" + sha(ip()).slice(0, 24), r = (await K.get(key, { type: "json" })) || { n: 0, t: Date.now() }; if (Date.now() - r.t > win) { r.n = 0; r.t = Date.now(); } r.n++; await K.setJSON(key, r); return r.n > max; };
@@ -217,11 +241,16 @@ async function route(req) {
     if (await ipLimit("chk", 30, 15 * 60000)) return err("wait", 429);
     const c = clip(b.contact, 80);
     if (!validContact(c)) return err("contact");
-    return json({ exists: !!(await X.get(ckey(c))) });
+    /* pw:false — аккаунт создан через Google/Telegram и пароля нет: клиент сразу шлёт код на почту вместо поля пароля */
+    const cu = await byContact(c);
+    return json(cu ? { exists: true, pw: !!cu.pw } : { exists: false });
   }
   if (p[0] === "auth" && p[1] === "code" && m === "POST") {
     const email = clip(b.email, 80).toLowerCase();
     if (!isMail(email) || !validContact(email)) return err("contact");
+    // не больше 30 писем с кодом в час с одного IP (защита от рассылки кодов на чужие адреса и от исчерпания лимита Gmail;
+    // 30 — с запасом для общего Wi-Fi в университете/на встрече)
+    if (await ipLimit("code", 30, 3600000)) return err("wait", 429);
     const exists = !!(await X.get(ckey(email)));
     if (b.purpose === "reg" && exists) return err("exists", 409);
     if (b.purpose === "login" && !exists) return json({ ok: true });
@@ -230,6 +259,7 @@ async function route(req) {
   }
   if (p[0] === "auth" && p[1] === "verify" && m === "POST") {
     const email = clip(b.email, 80).toLowerCase();
+    if (await ipLimit("vfy", 60, 15 * 60000)) return err("wait", 429);
     if (await X.get(ckey(email))) return err("exists", 409);
     if (!(await checkCode(email, b.code))) return err("code", 401);
     return json({ ticket: signObj({ k: "t", c: email, g: 0 }, 30 * 60000) });
@@ -268,8 +298,11 @@ async function route(req) {
     // защита от накрутки: +1 не даётся, если новый аккаунт создан с устройства пригласившего или с устройства, с которого уже регистрировали приглашённого
     if (b.ref && /^[A-Za-z0-9_-]{4,40}$/.test(String(b.ref))) {
       const ru = await U.get(String(b.ref), { type: "json" }), dh = b.device ? sha(String(b.device)) : "";
+      // та же почта под другим видом (имя+1@gmail.com, и.мя@gmail.com) засчитывается только один раз
+      const mailBase = (c) => { const mm = /^([^@+]+)(?:\+[^@]*)?@(.+)$/.exec(String(c || "").toLowerCase()); return mm ? (/^(gmail|googlemail)\.com$/.test(mm[2]) ? mm[1].replace(/\./g, "") + "@gmail.com" : mm[1] + "@" + mm[2]) : ""; };
+      const mbase = mailBase(contact), mh = mbase ? "rml:" + sha(mbase) : "";
       if (ru && ru.id !== id) {
-        if (dh && !(ru.devs || []).includes(dh) && !(await K.get("rdv:" + dh))) { refBy = ru.id; u.ref = ru.id; await K.set("rdv:" + dh, id); }
+        if (dh && !(ru.devs || []).includes(dh) && !(await K.get("rdv:" + dh)) && !(mh && ((await K.get(mh)) || mbase === mailBase(ru.contact)))) { refBy = ru.id; u.ref = ru.id; await K.set("rdv:" + dh, id); if (mh) await K.set(mh, id); }
         else { u.refx = ru.id; await K.set("refx:" + ru.id + ":" + id, String(Date.now())); } // не засчитано: то же устройство — админ видит отдельно
       }
     }
@@ -310,23 +343,60 @@ async function route(req) {
   const myLim = !isPlat(me) && limInfo(me);
   // обновить проект «точечно»: свежая копия читается прямо перед записью, правки создателя не затираются
   const patchS = async (sid, fn) => { const x = await S.get(sid, { type: "json" }); if (!x) return null; fn(x); await S.setJSON(sid, x); return x; };
-  // лимит загрузок: не больше 60 МБ в сутки на человека; файлы, которые так и не прикрепили, удаляются через 2 часа
+  // лимит загрузок: не больше 150 МБ в сутки на человека (было 60; подняли под видео до 50 МБ); файлы, которые так и не прикрепили, удаляются через 2 часа
   const upClean = async (all) => {
     const key = "upq:" + me.id, q = (await K.get(key, { type: "json" })) || [], keep = [];
     for (const it of q) {
       if (!all && Date.now() - it.ts < 2 * 3600000) { keep.push(it); continue; }
       if (it.k === "pay") { const mt = await M.get("qm/" + it.id, { type: "json" }); if (mt && !mt.sid) { await M.delete("qb/" + it.id); await M.delete("qm/" + it.id); } }
-      else { const mt = await M.get("m/" + it.id, { type: "json" }); if (mt && !mt.used) { await M.delete("b/" + it.id); await M.delete("m/" + it.id); } }
+      else { const mt = await M.get("m/" + it.id, { type: "json" }); if (mt && !mt.used) await delFile(it.id, mt); }
     }
     if (all) await K.delete(key); else await K.setJSON(key, keep.slice(-200));
   };
   const upAllow = async (bytes) => {
     if (isPlat(me)) return true;
     const key = "upd:" + me.id + ":" + new Date().toISOString().slice(0, 10), used = Number(await K.get(key)) || 0;
-    if (used + bytes > 60 * 1024 * 1024) return false;
+    if (used + bytes > 150 * 1024 * 1024) return false;
     await K.set(key, String(used + bytes)); return true;
   };
   const upTrack = async (id, k) => { await upClean(false); const key = "upq:" + me.id, q = (await K.get(key, { type: "json" })) || []; q.push({ id, k, ts: Date.now() }); await K.setJSON(key, q.slice(-200)); };
+  // суточный счётчик действий одного человека (жалобы и т.п.): true — лимит исчерпан
+  // «был(а) в сети»: кто скрыл своё время (hideLs), у того другие видят только «недавно» (-1, если заходил за 3 дня) или ничего (0);
+  // как в Telegram — кто скрыл своё, тот не видит и чужое
+  const lsOut = (t, raw) => { raw = Number(raw) || 0; if (!(t && t.hideLs) && !me.hideLs) return raw; return raw && Date.now() - raw < 3 * 86400000 ? -1 : 0; };
+  const dayCap = async (k, max) => { const dk = "cap:" + k + ":" + me.id + ":" + new Date().toISOString().slice(0, 10), n = Number(await K.get(dk)) || 0; if (n >= max) return true; await K.set(dk, String(n + 1)); return false; };
+  // загрузка файла в чат (группа/личный). Большое видео (до 50 МБ) телефон шлёт частями до 4 МБ:
+  // часть 0 хранится как "b/<id>" (как раньше), часть i — "b/<id>.<i>"; в meta — parts. Получатель скачивает части и собирает.
+  const chatUpload = async (scope) => {
+    const buf = Buffer.from(String(b.data || ""), "base64");
+    if (!buf.length || buf.length > 4 * 1024 * 1024) return err("size", 413);
+    if (b.id) {
+      const id = String(b.id), mt = await M.get("m/" + id, { type: "json" }), i = Math.floor(Number(b.part));
+      if (!mt || mt.sid !== scope || mt.up !== me.id || mt.used || !(i >= 1 && i < (mt.parts || 1))) return err("part");
+      if (!(await upAllow(buf.length))) return err("quota", 429);
+      await M.set("b/" + id + "." + i, buf);
+      return json({ ok: true, id, part: i });
+    }
+    const parts = Math.max(1, Math.min(20, Math.floor(Number(b.parts) || 1)));
+    const size = parts > 1 ? Math.floor(Number(b.size) || 0) : buf.length;
+    if (parts > 1 && (size > 50 * 1024 * 1024 || size < buf.length)) return err("size", 413);
+    if (!(await upAllow(buf.length))) return err("quota", 429);
+    const name = clip(b.name, 100) || "file", type = MEDIA_OK.includes(b.type) ? b.type : "application/octet-stream", id = rid();
+    await M.set("b/" + id, buf);
+    await M.setJSON("m/" + id, { sid: scope, name, type, size, parts, up: me.id });
+    await upTrack(id, "chat");
+    return json({ id, name, type, size, parts });
+  };
+  // все ли части большого файла на месте (перед отправкой сообщения)
+  const partsOk = async (id, mt) => { const n = mt.parts || 1; if (n < 2) return true; const ks = await keysOf(M, "b/" + id + "."); return ks.length >= n - 1; };
+  const delFile = async (id, mt) => { const n = (mt && mt.parts) || 1; await M.delete("b/" + id); for (let i = 1; i < n; i++) await M.delete("b/" + id + "." + i); await M.delete("m/" + id); };
+  const sendPart = async (id, mt) => {
+    const n = mt.parts || 1, i = Math.max(0, Math.min(n - 1, Math.floor(Number(new URL(req.url).searchParams.get("part")) || 0)));
+    const data = await M.get("b/" + id + (i ? "." + i : ""), { type: "arrayBuffer" });
+    if (!data) return err("notfound", 404);
+    const inline = mt.type.startsWith("image/") || mt.type.startsWith("video/");
+    return new Response(data, { headers: { "content-type": n > 1 ? "application/octet-stream" : mt.type, "content-disposition": (inline ? "inline" : "attachment") + "; filename*=UTF-8''" + encodeURIComponent(mt.name), "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400", "x-parts": String(n) } });
+  };
 
   // закреплённые проекты в профиле (Pro): до 3 своих стартапов, порядок = порядок в массиве
   if (p[0] === "me" && p[1] === "orig" && m === "GET") {
@@ -409,12 +479,14 @@ async function route(req) {
       if (b.gender === "m" || b.gender === "f") me.gender = b.gender;
       if (b.byear !== undefined) { const y = Number(b.byear), ny = new Date().getFullYear(); if (Number.isInteger(y) && y >= ny - 100 && y <= ny - 10) me.byear = y; }
       if (b.about !== undefined) me.about = clip(b.about, 300);
+      if (b.hideLs !== undefined) me.hideLs = !!b.hideLs;
       if (b.photo !== undefined) { me.photo = okImg(b.photo, 150000); me.thumb = me.photo ? okImg(b.thumb, 12000) : null; }
       // оригинал фото профиля (для повторного редактирования): хранится отдельно, видит только владелец
       if (b.photo !== undefined && !me.photo) { await M.delete("uo/" + me.id); me.orig = false; }
       else if (me.photo && b.orig) { const ob = Buffer.from(String(b.orig), "base64"); if (ob.length && ob.length <= 3 * 1024 * 1024) { await M.set("uo/" + me.id, ob); me.orig = true; } }
       if (b.links !== undefined) me.links = (Array.isArray(b.links) ? b.links : []).slice(0, 3).map(cleanUrl).filter(Boolean);
       await U.setJSON(me.id, me);
+      await dirPut(me);
       for (const { v } of await list(S, "")) if (v.own === me.id) { v.by = me.name; v.ph = me.thumb || null; await S.setJSON(v.id, v); }
       return json({ user: pub(me) });
     }
@@ -430,7 +502,7 @@ async function route(req) {
       for (const k of [...(await keysOf(K, "ref:" + me.id + ":")), ...(await keysOf(K, "refx:" + me.id + ":"))]) await K.delete(k);
       for (const k of await keysOf(NT, me.id + ":")) await NT.delete(k);
       await upClean(true);
-      await X.delete(ckey(me.contact)); if (me.uname) await UN.delete(me.uname); await K.delete("ls:" + me.id); await U.delete(me.id);
+      await X.delete(ckey(me.contact)); if (me.uname) await UN.delete(me.uname); await K.delete("ls:" + me.id); await dirDel(me.id); await U.delete(me.id);
       return json({ ok: true });
     }
   }
@@ -442,8 +514,8 @@ async function route(req) {
     for (const x of (s0 && s0.pay) || []) if (x.img) { await M.delete("qb/" + x.img); await M.delete("qm/" + x.img); }
     await S.delete(sid);
     // чат проекта с файлами, приглашения, аналитика (личные переписки с создателем остаются — их видят только двое)
-    await Promise.all((await list(C, "g:" + sid + ":")).map(async ({ key, v }) => { if (v.att) { await M.delete("b/" + v.att.id); await M.delete("m/" + v.att.id); } await C.delete(key); }));
-    await Promise.all([...(await keysOf(AN, "v:" + sid + ":")), ...(await keysOf(AN, "u:" + sid + ":")), "pc:" + sid].map((k) => AN.delete(k)));
+    await Promise.all((await list(C, "g:" + sid + ":")).map(async ({ key, v }) => { if (v.att) await delFile(v.att.id, v.att); await C.delete(key); }));
+    await Promise.all([...(await keysOf(AN, "v:" + sid + ":")), ...(await keysOf(AN, "u:" + sid + ":")), "pc:" + sid, "fix1:" + sid].map((k) => AN.delete(k)));
     await Promise.all((await list(INV, "")).filter((x) => x.v.sid === sid).map((x) => INV.delete(x.key)));
   }
   async function leave(sid, u) {
@@ -653,9 +725,10 @@ async function route(req) {
   if (p[0] === "users" && !p[1] && m === "GET") {
     const q = String(new URL(req.url).searchParams.get("q") || "").trim().replace(/^@/, "").toLowerCase();
     if (q.length < 2) return json({ users: [] });
-    const out = [];
-    for (const { v } of await list(U, "")) if ((v.uname && v.uname.includes(q)) || String(v.name).toLowerCase().includes(q)) out.push(lite(v));
-    return json({ users: out.sort((a, b) => ((b.uname || "").startsWith(q) ? 1 : 0) - ((a.uname || "").startsWith(q) ? 1 : 0)).slice(0, 20) });
+    // ищем по справочнику (только ключи), карточки читаем лишь у первых 20 найденных
+    const hits = (await dirSearch(q)).slice(0, 20);
+    const us = await Promise.all(hits.map((h) => U.get(h.id, { type: "json" })));
+    return json({ users: us.filter(Boolean).map(lite) });
   }
   if (p[0] === "users" && p[1] && (p[2] === "followers" || p[2] === "following") && m === "GET") {
     const keys = await list(F, (p[2] === "followers" ? "f:" : "g:") + p[1] + ":");
@@ -676,6 +749,8 @@ async function route(req) {
       const cat = String(b.cat || ""), sub1 = String(b.sub || "");
       if (!Object.prototype.hasOwnProperty.call(REPORTS, cat)) return err("cat");
       if (REPORTS[cat].length && !REPORTS[cat].includes(sub1)) return err("sub");
+      // не больше 10 жалоб в сутки от одного человека (иначе можно «завалить» админа и спрятать настоящие жалобы)
+      if (!isPlat(me) && (await dayCap("rep", 10))) return err("wait", 429);
       await RP.setJSON("r:" + String(Date.now()).padStart(13, "0") + ":" + rid(), { by: me.id, target: t.id, cat, sub: sub1, comment: clip(b.comment, 500), ts: Date.now() });
       // жалоба только записывается; ограничение ставит администратор вручную (POST /users/:id/lim)
       return json({ ok: true });
@@ -739,7 +814,7 @@ async function route(req) {
     }
     if (!p[2] && m === "GET") {
       const mem0 = await memberSet(); const projects = await withPC((await list(S, "")).map((x) => viewS(x.v, mem0)).filter((x) => x.own === t.id).sort((a, b) => b.ts - a.ts));
-      return json({ user: pubUser(t), ls: Number(await K.get("ls:" + t.id)) || 0, projects, followers: (await keysOf(F, "f:" + t.id + ":")).length, following: (await keysOf(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), lim: limInfo(t), plat: isPlat(t), vreq: t.vreq || null, proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null, same: await (async () => { const all = (await list(U, "")).map((x) => x.v), ids = sameDev(all).get(t.id) || []; return all.filter((u) => ids.includes(u.id)).map(lite); })(), invited: await refList(t.id, "ref:"), invitedX: await refList(t.id, "refx:") } : {}) });
+      return json({ user: pubUser(t), ls: lsOut(t, await K.get("ls:" + t.id)), projects, followers: (await keysOf(F, "f:" + t.id + ":")).length, following: (await keysOf(F, "g:" + t.id + ":")).length, isFollowing: !!(await F.get("f:" + t.id + ":" + me.id)), iBlocked: !!(await BL.get("b:" + me.id + ":" + t.id)), blockedMe: !!(await BL.get("b:" + t.id + ":" + me.id)), ...(isPlat(me) ? { ban: banInfo(t), lim: limInfo(t), plat: isPlat(t), vreq: t.vreq || null, proInfo: hasPro(t) ? { plan: t.pro, until: t.proUntil || null } : null, same: await (async () => { const all = (await list(U, "")).map((x) => x.v), ids = sameDev(all).get(t.id) || []; return all.filter((u) => ids.includes(u.id)).map(lite); })(), invited: await refList(t.id, "ref:"), invitedX: await refList(t.id, "refx:") } : {}) });
     }
   }
 
@@ -828,6 +903,7 @@ async function route(req) {
       const cat = String(b.cat || ""), sub1 = String(b.sub || "");
       if (!Object.prototype.hasOwnProperty.call(SREPORTS, cat)) return err("cat");
       if (SREPORTS[cat].length && sub1 && !SREPORTS[cat].includes(sub1)) return err("sub");
+      if (!isPlat(me) && (await dayCap("rep", 10))) return err("wait", 429);
       await RP.setJSON("r:" + String(Date.now()).padStart(13, "0") + ":" + rid(), { by: me.id, target: s.own, sid: s.id, stitle: s.title, cat, sub: sub1, comment: clip(b.comment, 500), ts: Date.now() });
       return json({ ok: true });
     }
@@ -872,6 +948,8 @@ async function route(req) {
         const amount = Number(b.amount), cur = ["сом", "USD", "RUB", "KZT", "EUR"].includes(b.cur) ? b.cur : null;
         if (!iu || !(amount > 0 && amount <= 1e12) || !cur) return err("amount");
         if ((s.invs || []).length >= 100) return err("limit");
+        // не больше 20 записей о вложениях в сутки от одного человека (каждая шлёт письмо — защита от спама и лимита Gmail)
+        { const dk = "invd:" + me.id + ":" + new Date().toISOString().slice(0, 10), dn = Number(await K.get(dk)) || 0; if (dn >= 20) return err("wait", 429); await K.set(dk, String(dn + 1)); }
         const e = { id: rid(), uid: iu.id, name: iu.name, uname: iu.uname || null, amount: Math.round(amount * 100) / 100, cur, note: clip(b.note, 200), st: "pending", ts: Date.now() };
         s.invs = [...(s.invs || []), e]; await S.setJSON(sid, s);
         await notify(iu.id, "inv", { n: me.name, t: s.title, a: e.amount + " " + cur, sid }, me.name + " отметил(а), что вы вложили " + e.amount + " " + cur + " в проект «" + s.title + "». Подтвердите или отклоните запись в приложении: Мои стартапы → Подтвердить вложения.");
@@ -933,6 +1011,8 @@ async function route(req) {
       }
       if (m === "DELETE" && p[3]) {
         if (s.own !== me.id) return err("forbidden", 403);
+        // удалять можно только файл СВОЕГО проекта (иначе владелец одного проекта мог стереть фото чужого)
+        if (!(s.media || []).some((x) => x.id === p[3])) return err("notfound", 404);
         s.media = (s.media || []).filter((x) => x.id !== p[3]);
         await M.delete("pb/" + p[3]); await M.delete("pm/" + p[3]);
         await S.setJSON(sid, s);
@@ -970,6 +1050,22 @@ async function route(req) {
     if (p[2] === "analytics" && m === "GET") {
       if (s.own !== me.id) return err("forbidden", 403);
       if (!hasPro(me)) return err("pro_required", 402);
+      // один раз пересчитываем старые просмотры (до правила «один человек = один просмотр в сутки»):
+      // точных данных «кто в какой день» не было, поэтому: за день не больше, чем всего разных зрителей; у зрителя — не больше, чем дней с просмотрами
+      if (!(await AN.get("fix1:" + sid))) {
+        const vl = await list(AN, "u:" + sid + ":"), dl = await list(AN, "v:" + sid + ":"), uq = vl.length, nd = dl.length;
+        for (const { key, v } of dl) {
+          if (!(v.n > uq)) continue;
+          const k2 = uq / v.n, r = {};
+          for (const [rk, rv] of Object.entries(v.r || {})) r[rk] = Math.round(rv * k2);
+          let sum = Object.values(r).reduce((a, x) => a + x, 0);
+          const ks = Object.keys(r).sort((a, b) => (v.r[b] || 0) - (v.r[a] || 0));
+          for (let j = 0; sum !== uq && ks.length && j < 100; j++) { const rk = ks[j % ks.length]; if (sum < uq) { r[rk]++; sum++; } else if (r[rk] > 0) { r[rk]--; sum--; } }
+          await AN.setJSON(key, { ...v, n: uq, r });
+        }
+        for (const { key, v } of vl) if (v.n > nd) await AN.setJSON(key, { ...v, n: Math.max(1, nd) });
+        await AN.set("fix1:" + sid, "1");
+      }
       const days = (await list(AN, "v:" + sid + ":")).map((x) => ({ d: x.key.split(":")[2], n: x.v.n, r: x.v.r }));
       const vrows = (await list(AN, "u:" + sid + ":")).map((x) => ({ id: x.key.split(":")[2], n: x.v.n, last: x.v.last })).sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 100);
       const viewers = [];
@@ -979,11 +1075,16 @@ async function route(req) {
     if (p[2] === "event" && m === "POST") {
       if (b.type === "open") {
         if (s.own !== me.id) {
-          const key = "v:" + sid + ":" + new Date().toISOString().slice(0, 10).replace(/-/g, ""), rec = (await AN.get(key, { type: "json" })) || { n: 0, r: {} };
-          const std = ["Инвестор", "Бизнесмен", "Стартапер", "Сотрудник", "Студент"], rb = std.includes(me.role) ? me.role : "Другое";
-          rec.n++; rec.r[rb] = (rec.r[rb] || 0) + 1; await AN.setJSON(key, rec);
+          // честная аналитика: один человек = один просмотр проекта в сутки (повторные открытия только обновляют «последний визит»)
+          const day = new Date().toISOString().slice(0, 10).replace(/-/g, "");
           const vk = "u:" + sid + ":" + me.id, vr = (await AN.get(vk, { type: "json" })) || { n: 0, last: 0 };
-          vr.n++; vr.last = Date.now(); await AN.setJSON(vk, vr);
+          if (vr.d !== day) {
+            const key = "v:" + sid + ":" + day, rec = (await AN.get(key, { type: "json" })) || { n: 0, r: {} };
+            const std = ["Инвестор", "Бизнесмен", "Стартапер", "Сотрудник", "Студент"], rb = std.includes(me.role) ? me.role : "Другое";
+            rec.n++; rec.r[rb] = (rec.r[rb] || 0) + 1; await AN.setJSON(key, rec);
+            vr.n++; vr.d = day;
+          }
+          vr.last = Date.now(); await AN.setJSON(vk, vr);
         }
         return json({ ok: true });
       }
@@ -1020,13 +1121,13 @@ async function route(req) {
       const msgs = (await gMsgsLast(sid, 200)).map((x) => (x.poll ? { ...x, poll: pollView(x.poll, me.id) } : x));
       const ids = [s.own, ...(await list(J, "s:" + sid + ":")).filter((x) => x.v.st === "ok").map((x) => x.key.split(":")[2])];
       const members = [];
-      for (const id of ids) { const u = await U.get(id, { type: "json" }); if (u) members.push({ ...lite(u), owner: id === s.own, admin: (ch.admins || []).includes(id) }); }
+      for (const id of ids) { const u = await U.get(id, { type: "json" }); if (u) members.push({ ...lite(u), owner: id === s.own, admin: (ch.admins || []).includes(id), _h: !!u.hideLs }); }
       const pins = (ch.pins || []).filter((k) => pinAlive(ch.pinBy, k)).map((k) => msgs.find((x) => x.k === k)).filter(Boolean);
       // «прочитано» в группе: самое позднее время, когда кто-то из ДРУГИХ участников открывал чат
       const rdAll = await Promise.all(ids.filter((id) => id !== me.id).map((id) => K.get("seen:" + id + ":" + sid)));
       const peerRd = Math.max(0, ...rdAll.map((v) => Number(v) || 0));
       const lsAll = await Promise.all(members.map((x) => K.get("ls:" + x.id)));
-      members.forEach((x, i) => { x.ls = Number(lsAll[i]) || 0; });
+      members.forEach((x, i) => { x.ls = lsOut({ hideLs: x._h }, lsAll[i]); delete x._h; });
       const pinBy = {}; pins.forEach((x) => { if (ch.pinBy && ch.pinBy[x.k]) pinBy[x.k] = ch.pinBy[x.k]; });
       return json({ peerRd, pinBy, title: s.title, meta: { desc: ch.desc, photo: okImg(ch.photo), logo: okImg(s.logo), perm: ch.perm, slow: ch.slow }, members, messages: msgs, pins, owner, admin, mute: !!(await K.get("mute:" + me.id + ":" + sid)) });
     }
@@ -1037,8 +1138,11 @@ async function route(req) {
       if (b.att && b.att.id) {
         const meta = await M.get("m/" + b.att.id, { type: "json" });
         if (!meta || meta.sid !== sid) return err("att");
-        att = { id: b.att.id, name: meta.name, type: meta.type, size: meta.size };
-        if (!meta.used) await M.setJSON("m/" + b.att.id, { ...meta, used: 1 });
+        // прикрепить можно только СВОЙ ещё не отправленный файл (иначе можно было «присвоить» чужое вложение и удалить его)
+        if (meta.used || (meta.up && meta.up !== me.id)) return err("att");
+        if (!(await partsOk(b.att.id, meta))) return err("parts");
+        att = { id: b.att.id, name: meta.name, type: meta.type, size: meta.size, ...(meta.parts > 1 ? { parts: meta.parts } : {}) };
+        await M.setJSON("m/" + b.att.id, { ...meta, used: 1 });
       }
       let poll = null;
       if (b.poll) {
@@ -1069,24 +1173,12 @@ async function route(req) {
     if (sub === "upload" && m === "POST") {
       if (myLim) return limErr(myLim);
       if (!owner && !ch.perm.media) return err("media_off", 403);
-      const name = clip(b.name, 100) || "file";
-      const buf = Buffer.from(String(b.data || ""), "base64");
-      if (!buf.length || buf.length > 4 * 1024 * 1024) return err("size", 413);
-      if (!(await upAllow(buf.length))) return err("quota", 429);
-      const type = MEDIA_OK.includes(b.type) ? b.type : "application/octet-stream";
-      const id = rid();
-      await M.set("b/" + id, buf);
-      await M.setJSON("m/" + id, { sid, name, type, size: buf.length });
-      await upTrack(id, "chat");
-      return json({ id, name, type, size: buf.length });
+      return chatUpload(sid);
     }
     if (sub === "media" && p[3] && m === "GET") {
       const meta = await M.get("m/" + p[3], { type: "json" });
       if (!meta || meta.sid !== sid) return err("notfound", 404);
-      const data = await M.get("b/" + p[3], { type: "arrayBuffer" });
-      if (!data) return err("notfound", 404);
-      const inline = meta.type.startsWith("image/") || meta.type.startsWith("video/");
-      return new Response(data, { headers: { "content-type": meta.type, "content-disposition": (inline ? "inline" : "attachment") + "; filename*=UTF-8''" + encodeURIComponent(meta.name), "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400" } });
+      return sendPart(p[3], meta);
     }
     if (sub === "info" && m === "PUT") {
       if (!owner && !ch.perm.info) return err("forbidden", 403);
@@ -1197,7 +1289,18 @@ async function route(req) {
     const mine = await I.get(me.id + ":" + cid, { type: "json" });
     return mine ? { other: null, title: d0 ? d0.title : mine.title || null, gone: true } : null;
   };
+  // чат поддержки "sup_<uid>": пишет пользователь, отвечает любой админ платформы (ADMIN_CONTACTS); пользователь видит собеседника как «Поддержка Kurulush»
+  const SUPU = { id: "support", name: "Поддержка Kurulush" };
+  const adminUsers = async () => (await Promise.all(String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean).map(byContact))).filter(Boolean);
   const dmAccess0 = async (cid) => {
+    if (String(cid).startsWith("sup_")) {
+      const uid = String(cid).slice(4);
+      if (!uid) return null;
+      if (me.id === uid) return { other: SUPU, title: SUPU.name, sup: uid };
+      if (!isPlat(me)) return null;
+      const u = await U.get(uid, { type: "json" });
+      return u ? { other: u, title: null, sup: uid } : null;
+    }
     if (String(cid).startsWith("dm_")) {
       const [, a1, b1] = String(cid).split("_");
       if (!a1 || !b1 || a1 === b1 || (me.id !== a1 && me.id !== b1)) return null;
@@ -1213,6 +1316,17 @@ async function route(req) {
     const ts = msg.ts;
     await C.setJSON(cid + ":" + String(ts).padStart(13, "0") + ":" + rid(), msg);
     const last = (msg.text || (msg.att ? "📎 " + msg.att.name : msg.poll ? "📊 " + msg.poll.q : "")).slice(0, 60);
+    if (d.sup) {
+      const uid = d.sup, fromUser = me.id === uid, u = fromUser ? me : d.other;
+      const pu = await I.get(uid + ":" + cid, { type: "json" });
+      await I.setJSON(uid + ":" + cid, { cid, title: SUPU.name, with: SUPU.name, wid: null, sup: 1, last, ts, unread: fromUser ? 0 : ((pu && pu.unread) || 0) + 1, rd: fromUser ? ts : (pu && pu.rd) || 0, rdh: (pu && pu.rdh) || [] });
+      for (const a of await adminUsers()) {
+        if (a.id === uid) continue;
+        const pa = await I.get(a.id + ":" + cid, { type: "json" });
+        await I.setJSON(a.id + ":" + cid, { cid, title: (u && u.name) || "Пользователь", with: SUPU.name, wid: uid, sup: 1, last, ts, unread: fromUser ? ((pa && pa.unread) || 0) + 1 : 0, rd: fromUser ? (pa && pa.rd) || 0 : ts, rdh: (pa && pa.rdh) || [] });
+      }
+      return;
+    }
     const entry = (partner) => ({ cid, title: d.title || (partner ? partner.name : "Пользователь"), with: d.title ? (partner ? partner.name : "Пользователь") : "Личные сообщения", wid: partner ? partner.id : null, last, ts });
     // rd (когда человек последний раз читал чат) не стираем: отправитель прочитал всё до своего сообщения, у получателя остаётся прежнее
     // rdh — история прочтений (для «Прочитано в …»); ответил на непрочитанное = прочитал сейчас
@@ -1224,10 +1338,16 @@ async function route(req) {
   };
   const copyAtt = async (att, owner) => {
     if (!att) return null;
-    const meta = await M.get("m/" + att.id, { type: "json" }), data = await M.get("b/" + att.id, { type: "arrayBuffer" });
-    if (!meta || !data) return null;
-    const id = rid(); await M.set("b/" + id, data); await M.setJSON("m/" + id, { ...meta, sid: owner, used: 1 });
-    return { id, name: meta.name, type: meta.type, size: meta.size };
+    const meta = await M.get("m/" + att.id, { type: "json" });
+    if (!meta) return null;
+    // пересылка копирует файл — считаем его в суточный лимит загрузок (иначе можно было бесконечно размножать видео)
+    if (!(await upAllow(meta.size || 0))) return "quota";
+    const data = await M.get("b/" + att.id, { type: "arrayBuffer" });
+    if (!data) return null;
+    const id = rid(), n = meta.parts || 1; await M.set("b/" + id, data);
+    for (let i = 1; i < n; i++) { const d2 = await M.get("b/" + att.id + "." + i, { type: "arrayBuffer" }); if (d2) await M.set("b/" + id + "." + i, d2); }
+    await M.setJSON("m/" + id, { ...meta, sid: owner, used: 1 });
+    return { id, name: meta.name, type: meta.type, size: meta.size, ...(n > 1 ? { parts: n } : {}) };
   };
   const REACT = ["👍", "❤️", "😂", "😮", "😢", "🔥", "👏", "🙏", "🎉", "💯", "🤝", "💪", "😍", "🤔", "😎", "🥰", "🤩", "😁", "👀", "✅", "👎", "😡"];
 
@@ -1267,7 +1387,7 @@ async function route(req) {
     if (b.op === "del") {
       if (msg.from !== me.id && !(ctx.g && ctx.admin)) return err("forbidden", 403);
       await C.delete(k);
-      if (msg.att) { await M.delete("b/" + msg.att.id); await M.delete("m/" + msg.att.id); }
+      if (msg.att) await delFile(msg.att.id, msg.att);
       if (ctx.g) { const s = ctx.acc.s; s.chat.pins = (s.chat.pins || []).filter((x) => x !== k); await S.setJSON(s.id, s); }
       else { const pk = (await K.get("dmpins:" + ctx.cid, { type: "json" })) || []; if (pk.includes(k)) await K.setJSON("dmpins:" + ctx.cid, pk.filter((x) => x !== k)); }
       return json({ ok: true });
@@ -1280,7 +1400,13 @@ async function route(req) {
         const acc2 = await gAccess(String(to.g));
         if (!acc2) return err("forbidden", 403);
         if (msg.att && !acc2.owner && !acc2.s.chat.perm.media) return err("media_off", 403);
+        if (!acc2.owner && acc2.s.chat.slow > 0) {
+          const last = Number(await K.get("ls:" + acc2.s.id + ":" + me.id)) || 0, wait = Math.ceil((last + acc2.s.chat.slow * 1000 - Date.now()) / 1000);
+          if (wait > 0) return json({ error: "slow", wait }, 429);
+        }
         const att = await copyAtt(msg.att, acc2.s.id);
+        if (att === "quota") return err("quota", 429);
+        await K.set("ls:" + acc2.s.id + ":" + me.id, String(ts));
         await C.setJSON("g:" + acc2.s.id + ":" + String(ts).padStart(13, "0") + ":" + rid(), { from: me.id, name: me.name, text: msg.text || "", ts, att, mn: [], re: null, fw: { name: author } });
         return json({ ok: true });
       }
@@ -1290,6 +1416,7 @@ async function route(req) {
         if (d2.gone) return err("gone", 410);
         if (d2.other && (await blockedEither(me.id, d2.other.id))) return err("blocked", 403);
         const att = await copyAtt(msg.att, cid2);
+        if (att === "quota") return err("quota", 429);
         await dmPost(cid2, d2, { from: me.id, text: msg.text || "", ts, att, fw: { name: author } });
         return json({ ok: true });
       }
@@ -1313,7 +1440,7 @@ async function route(req) {
         return { sid: s0.id, title: s0.title, photo: okImg(s0.chat && s0.chat.photo) || okImg(s0.logo), last: last ? (last.text || (last.att ? last.att.name : last.poll ? "📊 " + last.poll.q : "")).slice(0, 60) : "", ts: last ? last.ts : s0.ts, unread: muted ? 0 : fresh.length, mention: fresh.filter((x) => (x.mn || []).includes(me.id)).length, muted };
       }))).filter(Boolean);
       // фото и актуальное имя собеседника в личных чатах
-      await Promise.all(rows.map(async (r) => { if (!r.wid) return; const [pu, lsv] = await Promise.all([U.get(r.wid, { type: "json" }), K.get("ls:" + r.wid)]); if (pu) { r.wph = okImg(pu.thumb); r.ls = Number(lsv) || 0; if (String(r.cid).startsWith("dm_")) r.title = pu.name; } else r.gone = true; }));
+      await Promise.all(rows.map(async (r) => { if (!r.wid) return; const [pu, lsv] = await Promise.all([U.get(r.wid, { type: "json" }), K.get("ls:" + r.wid)]); if (pu) { r.wph = okImg(pu.thumb); r.ls = lsOut(pu, lsv); if (String(r.cid).startsWith("dm_")) r.title = pu.name; } else r.gone = true; }));
       return json({ chats: rows, groups: groups.sort((a, b) => b.ts - a.ts) });
     }
     const cid = p[1];
@@ -1323,24 +1450,13 @@ async function route(req) {
     if (m === "POST" && dA.gone && p[2] !== "vote") return err("gone", 410);
     if (m === "POST" && other && (await blockedEither(me.id, other.id))) return err("blocked", 403);
     if (p[2] === "upload" && m === "POST") {
-      if (myLim) return limErr(myLim);
-      const name = clip(b.name, 100) || "file";
-      const buf = Buffer.from(String(b.data || ""), "base64");
-      if (!buf.length || buf.length > 4 * 1024 * 1024) return err("size", 413);
-      if (!(await upAllow(buf.length))) return err("quota", 429);
-      const type = MEDIA_OK.includes(b.type) ? b.type : "application/octet-stream";
-      const id = rid();
-      await M.set("b/" + id, buf); await M.setJSON("m/" + id, { sid: cid, name, type, size: buf.length });
-      await upTrack(id, "chat");
-      return json({ id, name, type, size: buf.length });
+      if (myLim && !dA.sup) return limErr(myLim);
+      return chatUpload(cid);
     }
     if (p[2] === "media" && p[3] && m === "GET") {
       const meta = await M.get("m/" + p[3], { type: "json" });
       if (!meta || meta.sid !== cid) return err("notfound", 404);
-      const data = await M.get("b/" + p[3], { type: "arrayBuffer" });
-      if (!data) return err("notfound", 404);
-      const inline = meta.type.startsWith("image/") || meta.type.startsWith("video/");
-      return new Response(data, { headers: { "content-type": meta.type, "content-disposition": (inline ? "inline" : "attachment") + "; filename*=UTF-8''" + encodeURIComponent(meta.name), "x-content-type-options": "nosniff", "cache-control": "private, max-age=86400" } });
+      return sendPart(p[3], meta);
     }
     // закрепы личного чата: общие для обоих собеседников
     if (p[2] === "pin" && m === "POST") {
@@ -1391,19 +1507,23 @@ async function route(req) {
       // «прочитано»: время, до которого я прочитал (пишем только если появились новые сообщения — экономим запись)
       const lastTs = rows.length ? rows[rows.length - 1].ts || 0 : 0;
       if (mine && (mine.unread || (mine.rd || 0) < lastTs)) { mine.unread = 0; mine.rd = Date.now(); mine.rdh = [...(mine.rdh || []), mine.rd].slice(-60); await I.setJSON(me.id + ":" + cid, mine); }
-      const peer = dA.other ? await I.get(dA.other.id + ":" + cid, { type: "json" }) : null;
-      const peerLs = dA.other ? Number(await K.get("ls:" + dA.other.id)) || 0 : 0;
+      let peer = dA.other ? await I.get(dA.other.id + ":" + cid, { type: "json" }) : null;
+      if (dA.sup && me.id === dA.sup) peer = (await Promise.all((await adminUsers()).map((a) => I.get(a.id + ":" + cid, { type: "json" })))).filter(Boolean).sort((x, y) => (y.rd || 0) - (x.rd || 0))[0] || null;
+      const peerLs = dA.other ? lsOut(dA.other, await K.get("ls:" + dA.other.id)) : 0;
       return json({ messages: rows, pins, pinBy, gone: !!dA.gone, peerRd: (peer && peer.rd) || 0, peerRdh: (peer && peer.rdh) || [], peerLs });
     }
     if (p[2] === "messages" && m === "POST") {
-      if (myLim) return limErr(myLim);
+      if (myLim && !dA.sup) return limErr(myLim); // в поддержку можно писать и с ограничением
       const text = clip(b.text, 500);
       let att = null;
       if (b.att && b.att.id) {
         const meta = await M.get("m/" + b.att.id, { type: "json" });
         if (!meta || meta.sid !== cid) return err("att");
-        att = { id: b.att.id, name: meta.name, type: meta.type, size: meta.size };
-        if (!meta.used) await M.setJSON("m/" + b.att.id, { ...meta, used: 1 });
+        // прикрепить можно только СВОЙ ещё не отправленный файл (иначе можно было «присвоить» чужое вложение и удалить его)
+        if (meta.used || (meta.up && meta.up !== me.id)) return err("att");
+        if (!(await partsOk(b.att.id, meta))) return err("parts");
+        att = { id: b.att.id, name: meta.name, type: meta.type, size: meta.size, ...(meta.parts > 1 ? { parts: meta.parts } : {}) };
+        await M.setJSON("m/" + b.att.id, { ...meta, used: 1 });
       }
       let poll = null;
       if (b.poll) {
@@ -1412,7 +1532,7 @@ async function route(req) {
         poll = { q, opts, anon: b.poll.anon !== false, multi: !!b.poll.multi, votes: {}, end: pollEnd(b.poll.h) };
       }
       let re = null;
-      if (b.re && String(b.re).startsWith(cid + ":")) { const rm = await C.get(String(b.re), { type: "json" }); if (rm) { const rn = rm.from === me.id ? me.name : (other && rm.from === other.id ? other.name : ""); re = { k: String(b.re), name: rn, text: String(rm.text || (rm.att ? rm.att.name : rm.poll ? rm.poll.q : "")).slice(0, 80) }; } }
+      if (b.re && String(b.re).startsWith(cid + ":")) { const rm = await C.get(String(b.re), { type: "json" }); if (rm) { const rn = rm.from === me.id ? me.name : dA.sup && me.id === dA.sup ? SUPU.name : (other && rm.from === other.id ? other.name : ""); re = { k: String(b.re), name: rn, text: String(rm.text || (rm.att ? rm.att.name : rm.poll ? rm.poll.q : "")).slice(0, 80) }; } }
       if (!text && !att && !poll) return err("text");
       await dmPost(cid, dA, { from: me.id, text, ts: Date.now(), att, re, poll });
       return json({ ok: true });
