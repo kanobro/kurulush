@@ -1812,7 +1812,7 @@ const updBar=()=>S.updOld?'<button class="ubar" data-a="updnow"><span class="ubi
 let VER=null,VERT=0;
 /* Обязательное обновление: в /version.json лежит {"min": N}. Если номер сборки этой страницы (APPB) меньше N — окно без «Позже».
    При ВАЖНОЙ заливке увеличить APPB здесь и "min" в public/version.json на одно и то же число. */
-const APPB=1;
+const APPB=2;
 async function verMin(){try{const r=await fetch("/version.json?v="+Date.now(),{cache:"no-store"});if(!r.ok)return 0;const j=await r.json();return +j.min||0}catch(e){return 0}}
 async function verNow(){try{const h=await Promise.all(["/index.html","/kurulush-ui.js"].map(u=>fetch(u+"?v="+Date.now(),{method:"HEAD",cache:"no-store"}).then(r=>r.ok?(r.headers.get("etag")||r.headers.get("last-modified")||""):"")));return h.join("|")}catch(e){return""}}
 async function verCheck(){if(Date.now()-VERT<60000||S.updForce)return;VERT=Date.now();if((await verMin())>APPB){S.updForce=true;S.upd=S.upd||"force";S.updOld=false;render();return}if(S.upd)return;const v=await verNow();if(!v||v==="|")return;if(VER===null){VER=v;return}if(v!==VER&&v!==S.updSkip){S.upd=v;render()}}
