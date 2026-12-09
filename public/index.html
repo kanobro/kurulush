@@ -1025,7 +1025,7 @@ function snd(k){
    Рисунки в координатах аватара 100×100 (выходят за край вверх/вниз). Градиенты — в одном общем скрытом SVG (#hatdefs). */
 const HAT={
   cat:{p:1,n:"Неоновые ушки",d:"Светящиеся ушки, которые шевелятся от радости",c:"#ff7ad9"},
-  h67:{p:0.76,som:67,n:"Ободок «6 7»",d:"Тот самый мем: цифры прыгают на пружинках",c:"#8b5cff"},
+  h67:{p:1.9,n:"Ободок «6 7»",d:"Тот самый мем: цифры прыгают на пружинках",c:"#8b5cff"},
   santa:{p:3,n:"Новогодняя шапка",d:"Классика праздника: помпон качается, падает снег",c:"#e63946"},
   elf:{p:3,n:"Шапка эльфа",d:"Помощник Деда Мороза: звенит колокольчик",c:"#2bb673"},
   beard:{p:4,n:"Борода Деда Мороза",d:"Пышная борода снизу аватарки — хо-хо-хо!",c:"#c9d2de"},
@@ -1157,7 +1157,7 @@ function hatFx(el,id){if(RMOT)return;const r=el.getBoundingClientRect(),[chs,col
 /* МАГАЗИН ШАПОК (как «Подарки» в Telegram): витрина 3 в ряд с превью на вашем (или друга) фото, цена, тираж у редких; «Мои» — купленные и подаренные: надеть/снять, скрыть из профиля.
    Купить себе или подарить (с запиской, можно анонимно) — через обычную оплату, шапка появляется после подтверждения платежа */
 const hatPrev=(id,ph,sz,tap)=>'<span class="hpv" style="width:'+sz+'px;height:'+sz+'px">'+(ph?'<img src="'+esc(ph)+'" alt="" draggable="false">':'<span class="hpvb"></span>')+hatHtml(id,tap)+'</span>';
-const hatPr=id=>{const h=HAT[id];return h.som?h.som+" "+(localStorage.kurulush_lang==="en"?"som":"сом"):"$"+h.p};
+const hatPr=id=>{const h=HAT[id];return h.som?h.som+" "+(localStorage.kurulush_lang==="en"?"som":"сом"):"$"+(h.p%1?h.p.toFixed(2).replace(".",","):h.p)};
 const myHats=()=>(S.user&&S.user.hats)||[];
 const hatLeft=id=>{const h=HAT[id],c=(S.hcat||{})[id];return h.lim?Math.max(0,h.lim-((c&&c.sold)||0)):null};
 function hatsSheet(){const V=S.hatv,gift=V.to&&V.to!==S.user.id,ph=gift?V.toPh:S.user.photo,mine=myHats();
@@ -1740,7 +1740,7 @@ function invList(x,mine){
   if(mine)h+='<button class="btn w" data-a="invadd" data-id="'+esc(x.id)+'" style="margin-bottom:10px;border:1px solid var(--ln)">Отметить вложение</button>';
   return h;
 }
-const priceStr=P=>{const v=P.kind==="hat"?(HAT[P.plan]||{p:0}).p:P.kind==="pro"?(P.plan==="year"?79:9.99):+(PROMO[P.i][1]*((S.user&&S.user.pro)?0.8:1)).toFixed(2);const hs=P.kind==="hat"&&(HAT[P.plan]||{}).som;return {v,s:hs?hs+" сом ≈ $"+String(v).replace(".",","):"$"+String(v).replace(".",",")+((S.payInfo&&S.payInfo.rate)?" ≈ "+fmtN(Math.round(v*S.payInfo.rate))+" сом":"")}};
+const priceStr=P=>{const v=P.kind==="hat"?(HAT[P.plan]||{p:0}).p:P.kind==="pro"?(P.plan==="year"?79:9.99):+(PROMO[P.i][1]*((S.user&&S.user.pro)?0.8:1)).toFixed(2);const hs=P.kind==="hat"&&(HAT[P.plan]||{}).som;return {v,s:hs?hs+" сом ≈ $"+String(v).replace(".",","):"$"+(v%1&&P.kind==="hat"?v.toFixed(2):String(v)).replace(".",",")+((S.payInfo&&S.payInfo.rate)?" ≈ "+fmtN(Math.round(v*S.payInfo.rate))+" сом":"")}};
 function payView(){
   const P=S.pay,pr=priceStr(P),inf=S.payInfo||{card:"",rate:0,hasQr:false};
   const what=P.kind==="hat"?'<span>'+(HAT[P.plan]||{}).n+'</span>'+(P.to&&P.to!==S.user.id?'<span class="mut" style="display:block;font-size:15px;font-weight:600;margin-top:2px"><span>🎁 Подарок для</span> <span data-nt="1">'+esc(P.toN||"")+'</span></span>':""):P.kind==="pro"?(P.plan==="year"?"Pro на год":"Pro на месяц"):"Продвижение «"+esc((find(P.sid)||{}).title||"")+"» на "+PROMO[P.i][0]+" "+(PROMO[P.i][0]===3?"дня":"дней");
