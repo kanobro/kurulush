@@ -7,7 +7,7 @@
 <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
 <meta name="color-scheme" content="light dark">
 <title>Kurulush</title>
-<script>/* тема до первой отрисовки: заставка не чёрная, если в приложении выбрана светлая */try{var _t=(JSON.parse(localStorage.getItem("kurulush_ui")||"{}").theme==="dark")?"dark":"light";document.documentElement.dataset.theme=_t;document.documentElement.style.colorScheme=_t}catch(e){document.documentElement.dataset.theme="light"}</script>
+<script>/* тема до первой отрисовки: заставка не чёрная, если в приложении выбрана светлая */try{var _t=(JSON.parse(localStorage.getItem("kurulush_ui")||"{}").theme==="dark")?"dark":"light";document.documentElement.dataset.theme=_t;document.documentElement.style.colorScheme=_t;var _h=localStorage.getItem("kurulush_hac");if(_h&&/^#[0-9a-fA-F]{3,8}$/.test(_h))document.documentElement.style.setProperty("--ac",_h)}catch(e){document.documentElement.dataset.theme="light"}</script>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
 <link rel="icon" type="image/png" sizes="192x192" href="/icon-192.png">
@@ -1067,8 +1067,8 @@ function snowStart(){if(SNOW)return;const c=document.createElement("canvas");c.i
     for(const f of fl){f.y+=f.v*dt;f.w+=f.s*dt;f.x+=Math.sin(f.w)*14*dt;if(f.y>H+6){f.y=-6;f.x=Math.random()*W}if(f.x<-6)f.x=W+6;if(f.x>W+6)f.x=-6;g.beginPath();g.arc(f.x,f.y,f.r,0,6.283);g.fill()}};
   SNOW={c,raf:requestAnimationFrame(step),fit};window.addEventListener("resize",fit)}
 function snowStop(){if(!SNOW)return;cancelAnimationFrame(SNOW.raf);window.removeEventListener("resize",SNOW.fit);SNOW.c.remove();SNOW=null}
-let HOLA="";
-function holApply(){const h=holCur(),r=document.documentElement,k=h?h.id:"";if(k!==HOLA){HOLA=k;r.dataset.hol=k;if(h)r.style.setProperty("--ac",h.c);else r.style.removeProperty("--ac")}
+let HOLA=null/* null: первый вызов всегда сверяет цвет (иначе после праздника остался бы запомненный цвет) */;
+function holApply(){const h=holCur(),r=document.documentElement,k=h?h.id:"";if(k!==HOLA){HOLA=k;r.dataset.hol=k;if(h)r.style.setProperty("--ac",h.c);else r.style.removeProperty("--ac");/* цвет праздника запоминается — при следующем открытии заставка сразу в нём, без синего */try{localStorage.setItem("kurulush_hac",h?h.c:"")}catch(e){}}
   // в просмотре фото и редакторе фото снег только прячется (не перезапускается — после закрытия идёт с того же места)
   if(h&&h.fx==="snow"&&!RMOT&&S.step==="main"){snowStart();if(SNOW)SNOW.c.style.visibility=S.mview||S.crop||S.ped||S.sy?"hidden":""}else snowStop()}
 /* картинку праздничного эмодзи грузим заранее: раньше ёлки начинали падать пустыми, пока картинка шла из интернета */const HPRE={},HDK="kurulush_hemj_",hData=e=>{try{return localStorage.getItem(HDK+ecp(e))||""}catch(x){return""}};function holPre(e){const c=ecp(e),u=EMJ+c+"/emoji.svg";if(!HPRE[u])HPRE[u]=hData(e)?Promise.resolve():fetch(u).then(r=>r.ok?r.text():"").then(s=>{if(s&&s.length<60000&&/<svg[\s>]/i.test(s)&&!/<script/i.test(s)){try{localStorage.setItem(HDK+c,"data:image/svg+xml;charset=utf-8,"+encodeURIComponent(s))}catch(x){}const b=document.querySelector(".holi img");if(b&&hData(e))b.src=hData(e)}}).catch(()=>{});return HPRE[u]}
@@ -2650,7 +2650,7 @@ app.addEventListener("input",saveDraft);app.addEventListener("input",e=>{const t
 function render0(){
   document.documentElement.dataset.theme=effDark()?"dark":"light";
   save();
-  if(S.step==="boot"){app.innerHTML=bootView();return}
+  if(S.step==="boot"){/* заставка уже на экране — не перерисовываем, иначе кисть начинает заново */if(!app.querySelector(":scope > .spl"))app.innerHTML=bootView();return}
   if(S.ban){app.classList.remove("inchat");app.innerHTML=banView();return}
   if(S.step==="auth"){app.innerHTML=authView()+(S.sheet?sheet():"");if(S.auth.screen==="start"||S.auth.screen==="login")mountGoogle();return}
   if(S.step==="role"){app.innerHTML=roleView();return}
