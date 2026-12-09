@@ -618,6 +618,8 @@ async function route(req) {
     if (m === "PUT") { const pu = await U.get(id, { type: "json" }); if (!pu) return err("notfound", 404); const n = String(b.n || "").replace(/\s+/g, " ").trim().slice(0, 60) || pu.name; if ((await keysOf(K, "ct:" + me.id + ":")).length >= 1000 && !(await K.get("ct:" + me.id + ":" + id))) return err("limit"); await K.setJSON("ct:" + me.id + ":" + id, { n, at: Date.now() }); return json({ ok: true, n }); }
     if (m === "DELETE") { await K.delete("ct:" + me.id + ":" + id); return json({ ok: true }); }
   }
+  // «Данные и память»: сколько я загрузил сегодня (лимит 150 МБ в сутки)
+  if (p[0] === "me" && p[1] === "storage" && m === "GET") { const used = Number(await K.get("upd:" + me.id + ":" + new Date().toISOString().slice(0, 10))) || 0; return json({ today: used, limit: 150 * 1024 * 1024, unlimited: isPlat(me) }); }
   if (p[0] === "me" && p[1] === "orig" && m === "GET") {
     const data = me.orig ? await M.get("uo/" + me.id, { type: "arrayBuffer" }) : null;
     if (!data) return err("notfound", 404);
@@ -935,7 +937,7 @@ async function route(req) {
       const pay = { id: rid(), uid: me.id, kind, plan, sid: sid2, i: idx, amount: kind === "hat" ? HATS[plan].p : priceOf(kind, plan, idx, hasPro(me)), ...(kind === "hat" ? { to: hatTo, msg: clip(b.msg, 120), anon: !!b.anon } : {}), method, comment: clip(b.comment, 200), receipt, st: "pending", ts: Date.now() };
       await PAY.setJSON("p:" + String(pay.ts).padStart(13, "0") + ":" + pay.id, pay);
       // админам — «Новая оплата, проверьте поступление» (колокольчик, push и письмо)
-      const what = kind === "pro" ? (plan === "year" ? "Pro на год" : "Pro на месяц") : kind === "hat" ? "Подарок «" + HATS[plan].n + "»" : "Продвижение";
+      const what = kind === "pro" ? (plan === "year" ? "Pro на год" : "Pro на месяц") : kind === "hat" ? "Шапка «" + HATS[plan].n + "»" : "Продвижение";
       const admJob = (async () => { try {
         // один аккаунт может стоять в ADMIN_CONTACTS несколько раз (почта, Google…) — уведомление ему одно
         const adm = [...new Map((await Promise.all(String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean).map(byContact))).filter(Boolean).map((a) => [a.id, a])).values()];
@@ -1039,7 +1041,7 @@ async function route(req) {
       } else { row.st = "rejected"; row.reason = clip(b.reason, 200); }
       row.by = me.id; row.at = Date.now();
       // письмо-чек: что оплачено, сумма, способ, до какого числа действует
-      const what = row.kind === "pro" ? (row.plan === "year" ? "Pro на год" : "Pro на месяц") : row.kind === "hat" ? "Подарок «" + ((HATS[row.plan] || {}).n || "") + "»" : "Продвижение";
+      const what = row.kind === "pro" ? (row.plan === "year" ? "Pro на год" : "Pro на месяц") : row.kind === "hat" ? "Шапка «" + ((HATS[row.plan] || {}).n || "") + "»" : "Продвижение";
       let till = 0;
       if (row.st === "approved" && row.kind !== "hat") { if (row.kind === "pro") { const u2 = await U.get(row.uid, { type: "json" }); till = (u2 && u2.proUntil) || 0; } else { const s6 = await S.get(row.sid, { type: "json" }); till = (s6 && s6.promo && s6.promo.until) || 0; if (s6) row.title = s6.title; if (s6) await K.set("pu:" + row.uid + ":" + s6.id, String(till)); } }
       const dd = (t) => { const x = new Date(t + 6 * 3600000); return String(x.getUTCDate()).padStart(2, "0") + "." + String(x.getUTCMonth() + 1).padStart(2, "0") + "." + x.getUTCFullYear(); };
@@ -2133,7 +2135,7 @@ async function route(req) {
     await M.setJSON("m/" + id, { ...meta, sid: owner, used: 1 });
     return { id, name: meta.name, type: meta.type, size: meta.size, ...(n > 1 ? { parts: n } : {}), ...(meta.dur ? { dur: meta.dur } : {}), ...(meta.rnd ? { rnd: 1 } : {}) };
   };
-  const REACT = ["👍", "❤️", "😂", "😮", "😢", "🔥", "👏", "🙏", "🎉", "💯", "🤝", "💪", "😍", "🤔", "😎", "🥰", "🤩", "😁", "👀", "✅", "👎", "😡"];
+  const REACT = ["👍", "❤️", "😂", "😮", "😢", "🔥", "👏", "🙏", "🎉", "💯", "🤝", "💪", "😍", "🤔", "😎", "🥰", "🤩", "😁", "👀", "✅", "👎", "😡", "🤗", "😘", "😅", "🤣", "😭", "😱", "🥳", "😇", "🙌", "💔", "⭐", "🚀", "💡", "🎯", "🤯", "😴", "🤡", "💩", "🫡", "👌"];
 
   // действия с сообщением: реакция, редактирование, удаление, пересылка (и в группах, и в личных чатах)
   if (p[0] === "msg" && m === "POST") {
