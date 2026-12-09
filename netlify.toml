@@ -10,4 +10,4 @@
     Content-Security-Policy = "frame-ancestors 'self' https://web.telegram.org https://*.telegram.org"
     X-Content-Type-Options = "nosniff"
     Referrer-Policy = "strict-origin-when-cross-origin"
-    Permissions-Policy = "geolocation=(), microphone=(), camera=(self)"
+    Permissions-Policy = "geolocation=(), microphone=(self), camera=(self)"

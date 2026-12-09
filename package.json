@@ -2,5 +2,5 @@
   "name": "kurulush",
   "private": true,
   "type": "module",
-  "dependencies": { "@netlify/blobs": "latest", "nodemailer": "^6.9.0" }
+  "dependencies": { "@netlify/blobs": "latest", "nodemailer": "^6.9.0", "@anthropic-ai/sdk": "latest" }
 }
