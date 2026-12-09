@@ -160,6 +160,7 @@ const PT = {
   req: [["📝 Новая заявка", "{n} хочет в команду «{t}»"], ["📝 New request", "{n} wants to join “{t}”"], ["📝 Жаңы арыз", "{n} «{t}» командасына кошулгусу келет"]],
   reqok: [["🎉 Вас приняли!", "Вы в команде «{t}». Чат проекта открыт"], ["🎉 You're in!", "You joined “{t}”. The project chat is open"], ["🎉 Сизди кабыл алышты!", "Сиз «{t}» командасындасыз. Долбоордун чаты ачык"]],
   reqno: [["Заявка отклонена", "Заявку в «{t}» отклонили. Посмотрите другие проекты"], ["Request declined", "Your request to “{t}” was declined. Check other projects"], ["Арыз четке кагылды", "«{t}» долбооруна арызыңыз четке кагылды. Башка долбоорлорду караңыз"]],
+  hatgift: [["🎁 Вам подарили шапку", "«{a}» · {n}"], ["🎁 You got a hat", "“{a}” · {n}"], ["🎁 Сизге баш кийим белек кылышты", "«{a}» · {n}"]],
   payok: [["✅ Оплата подтверждена", "{a} — включено"], ["✅ Payment confirmed", "{a} is now active"], ["✅ Төлөм ырасталды", "{a} — күйгүзүлдү"]],
   payno: [["❌ Оплата отклонена", "{a}: проверьте перевод и чек"], ["❌ Payment declined", "{a}: check the transfer and receipt"], ["❌ Төлөм четке кагылды", "{a}: которууну жана чекти текшериңиз"]],
   payreq: [["💳 Новая оплата", "{n} оплатил(а): {a}. Проверьте поступление"], ["💳 New payment", "{n} paid: {a}. Check the transfer"], ["💳 Жаңы төлөм", "{n} төлөдү: {a}. Түшкөнүн текшериңиз"]],
@@ -277,8 +278,13 @@ async function list(store, prefix) {
   const { blobs } = await store.list({ prefix });
   return (await Promise.all(blobs.map(async (b) => ({ key: b.key, v: await store.get(b.key, { type: "json" }) })))).filter((x) => x.v);
 }
-const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: okImg(u.photo), thumb: okImg(u.thumb), hasPw: !!u.pw, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [], orig: !!(u.orig && u.photo), lim: limInfo(u), gender: u.gender || null, byear: u.byear || null, verified: u.verified ? u.verified.at : null, vreq: u.vreq || null, hideLs: !!u.hideLs });
-const pubUser = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, about: u.about || "", photo: okImg(u.photo), links: u.links || [], pro: hasPro(u), pins: hasPro(u) ? u.pins || [] : [], verified: u.verified ? u.verified.at : null, privp: !!u.privp });
+const pub = (u) => ({ id: u.id, name: u.name, contact: u.contact, role: u.role, about: u.about || "", uname: u.uname || null, photo: okImg(u.photo), thumb: okImg(u.thumb), hasPw: !!u.pw, links: u.links || [], pro: hasPro(u) ? u.pro : null, proUntil: u.proUntil || null, pins: hasPro(u) ? u.pins || [] : [], orig: !!(u.orig && u.photo), lim: limInfo(u), gender: u.gender || null, byear: u.byear || null, verified: u.verified ? u.verified.at : null, vreq: u.vreq || null, hideLs: !!u.hideLs, cover: okImg(u.cover), hat: hatOn(u), hats: (u.hats || []).filter((x) => HATS[x.id]).map((x, i) => ({ i, id: x.id, n: x.n || 0, at: x.at, from: x.from || null, fn: x.fn || null, anon: !!x.anon, msg: x.msg || "", hid: !!x.hid })) });
+const pubUser = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, about: u.about || "", photo: okImg(u.photo), links: u.links || [], pro: hasPro(u), pins: hasPro(u) ? u.pins || [] : [], verified: u.verified ? u.verified.at : null, privp: !!u.privp, cover: okImg(u.cover), hat: hatOn(u), hats: hatsPub(u) });
+// ШАПКИ (как подарки в Telegram): каталог, цена в $, у ограниченных — тираж. Покупка — обычной оплатой (админ подтверждает), себе или в подарок
+const HATS = { cat: { p: 1, n: "Неоновые ушки" }, h67: { p: 0.76, som: 67, n: "Ободок «6 7»" }, santa: { p: 3, n: "Новогодняя шапка" }, elf: { p: 3, n: "Шапка эльфа" }, beard: { p: 4, n: "Борода Деда Мороза" }, kalpak: { p: 5, n: "Ак калпак" }, tophat: { p: 6, n: "Цилиндр" }, halo: { p: 7, n: "Нимб", lim: 1000 }, crown: { p: 10, n: "Золотая корона", lim: 300 } };
+const hatOn = (u) => (u.hat && HATS[u.hat] && (u.hats || []).some((x) => x.id === u.hat) ? u.hat : null);
+// в чужом профиле: открытые подарки (кто подарил — если не анонимно); текст записки видит только владелец
+const hatsPub = (u) => (u.hats || []).filter((x) => !x.hid && HATS[x.id]).slice(-60).map((x) => ({ id: x.id, n: x.n || 0, at: x.at, from: x.anon ? null : x.from || null, fn: x.anon ? null : x.fn || null }));
 // несколько аккаунтов с одного устройства (для админа): uid → id других аккаунтов, входивших с того же устройства (u.devs — хеши последних 5 устройств)
 function sameDev(users) { const byDev = new Map(), out = new Map(); for (const u of users) for (const h of u.devs || []) { if (!byDev.has(h)) byDev.set(h, new Set()); byDev.get(h).add(u.id); } for (const s of byDev.values()) if (s.size > 1) for (const id of s) { const o = out.get(id) || new Set(); for (const x of s) if (x !== id) o.add(x); out.set(id, o); } const r = new Map(); for (const [k, v] of out) r.set(k, [...v]); return r; }
 const lite = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, thumb: okImg(u.thumb), pro: hasPro(u) });
@@ -656,9 +662,10 @@ async function route(req) {
     if (me.vreq && Date.now() - me.vreq < DAY) return err("wait", 429);
     me.vreq = Date.now(); await U.setJSON(me.id, me);
     const txt = "Запрос на галочку «Проверенный профиль»: " + me.name + (me.uname ? " (@" + me.uname + ")" : "") + ". Профиль: https://kurulush.netlify.app/#u=" + me.id;
+    const seenA = new Set();
     for (const c of String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean)) {
       const a = await byContact(c);
-      if (a) await notify(a.id, "vreq", { n: me.name, uid: me.id }, isMail(c) ? txt : null);
+      if (a && !seenA.has(a.id) && seenA.add(a.id)) await notify(a.id, "vreq", { n: me.name, uid: me.id }, isMail(c) ? txt : null);
     }
     return json({ ok: true, vreq: me.vreq });
   }
@@ -675,7 +682,7 @@ async function route(req) {
   }
   if (p[0] === "me") {
     // ?lite=1 — без большого фото профиля (для опроса раз в 8 с; фото есть в первом запросе и на вкладке профиля)
-    if (m === "GET") return json({ admin: isPlat(me), user: new URL(req.url).searchParams.get("lite") ? { ...pub(me), photo: undefined } : pub(me), pwReset: freshCode, refs: me.refn || 0, followers: (await keysOf(F, "f:" + me.id + ":")).length, following: (await keysOf(F, "g:" + me.id + ":")).length });
+    if (m === "GET") return json({ admin: isPlat(me), user: new URL(req.url).searchParams.get("lite") ? { ...pub(me), photo: undefined, cover: undefined } : pub(me), pwReset: freshCode, refs: me.refn || 0, followers: (await keysOf(F, "f:" + me.id + ":")).length, following: (await keysOf(F, "g:" + me.id + ":")).length });
     if (m === "PUT") {
       if (b.name !== undefined) { const nn = clip(b.name, 40); if (nn) me.name = nn; }
       if (b.uname !== undefined) {
@@ -704,6 +711,8 @@ async function route(req) {
       // закрытый профиль; при открытии профиля все ожидающие заявки на подписку принимаются (как в Instagram)
       if (b.privp !== undefined) { const was = !!me.privp; me.privp = !!b.privp; if (was && !me.privp) for (const k of await keysOf(K, "frq:" + me.id + ":")) { const fid = k.split(":")[2]; await F.set("f:" + me.id + ":" + fid, "1"); await F.set("g:" + fid + ":" + me.id, "1"); await K.delete(k); } }
       if (b.photo !== undefined) { me.photo = okImg(b.photo, 150000); me.thumb = me.photo ? okImg(b.thumb, 12000) : null; }
+      // фон профиля (как в TikTok): картинка до ~220 КБ, пусто — убрать
+      if (b.cover !== undefined) me.cover = okImg(b.cover, 220000) || null;
       // оригинал фото профиля (для повторного редактирования): хранится отдельно, видит только владелец
       if (b.photo !== undefined && !me.photo) { await M.delete("uo/" + me.id); me.orig = false; }
       else if (me.photo && b.orig) { const ob = Buffer.from(String(b.orig), "base64"); if (ob.length && ob.length <= 3 * 1024 * 1024 && (await upAllow(ob.length))) { await M.set("uo/" + me.id, ob); me.orig = true; } }
@@ -841,12 +850,58 @@ async function route(req) {
       return json({ hasQr: true });
     }
   }
+  // выдать шапку: номер экземпляра (#N, как у подарков Telegram), себе — сразу надевается, в подарок — уведомление получателю
+  const hatGive = async (toId, hid, fromU, msg, anon) => {
+    const u = await U.get(toId, { type: "json" }); if (!u || !HATS[hid]) return null;
+    const n = (Number(await K.get("hatn:" + hid)) || 0) + 1; await K.set("hatn:" + hid, String(n));
+    const gift = fromU && fromU.id !== toId;
+    u.hats = [...(u.hats || []), { id: hid, n, at: Date.now(), from: gift ? fromU.id : null, fn: gift ? fromU.name : null, anon: gift && !!anon, msg: gift ? clip(msg, 120) : "" }].slice(-200);
+    if (!gift) u.hat = hid;
+    await U.setJSON(u.id, u);
+    if (gift) await notify(u.id, "hatgift", { n: anon ? "🤫" : fromU.name, a: HATS[hid].n, h: hid, uid: anon ? null : fromU.id });
+    return n;
+  };
+  if (p[0] === "hats") {
+    // каталог: цена, тираж и сколько уже продано (у ограниченных)
+    if (!p[1] && m === "GET") {
+      const cat = await Promise.all(Object.entries(HATS).map(async ([id, h]) => ({ id, p: h.p, lim: h.lim || 0, sold: h.lim ? Number(await K.get("hatn:" + id)) || 0 : 0 })));
+      return json({ cat });
+    }
+    // надеть / снять (только свою)
+    if (p[1] === "wear" && m === "POST") {
+      const id = b.id ? String(b.id) : null;
+      if (id && !(me.hats || []).some((x) => x.id === id)) return err("notmine", 403);
+      me.hat = id; await U.setJSON(me.id, me); return json({ ok: true, hat: hatOn(me) });
+    }
+    // скрыть подарок из профиля / показать (как в Telegram)
+    if (p[1] === "hide" && m === "POST") {
+      const i = Number(b.i), h = (me.hats || [])[i];
+      if (!h) return err("notfound", 404);
+      h.hid = !!b.hide; await U.setJSON(me.id, me); return json({ ok: true });
+    }
+    // админ: выдать шапку бесплатно (амбассадорам, для показа)
+    if (p[1] === "grant" && m === "POST") {
+      if (!isPlat(me)) return err("forbidden", 403);
+      const id = String(b.id || ""), to = String(b.to || me.id);
+      if (!HATS[id]) return err("plan");
+      const n = await hatGive(to, id, to === me.id ? me : me, b.msg, false);
+      if (!n) return err("notfound", 404);
+      return json({ ok: true, n });
+    }
+    return err("notfound", 404);
+  }
   if (p[0] === "payments") {
     if (m === "POST" && !p[1]) {
-      const kind = b.kind === "pro" ? "pro" : b.kind === "promo" ? "promo" : null;
+      const kind = b.kind === "pro" ? "pro" : b.kind === "promo" ? "promo" : b.kind === "hat" ? "hat" : null;
       if (!kind) return err("kind");
-      let plan = null, sid2 = null, idx = null;
+      let plan = null, sid2 = null, idx = null, hatTo = null;
       if (kind === "pro") { plan = b.plan === "year" ? "year" : b.plan === "month" ? "month" : null; if (!plan) return err("plan"); }
+      else if (kind === "hat") {
+        plan = HATS[b.plan] ? String(b.plan) : null; if (!plan) return err("plan");
+        if (HATS[plan].lim && Number(await K.get("hatn:" + plan)) >= HATS[plan].lim) return err("soldout", 409);
+        hatTo = String(b.to || me.id);
+        if (hatTo !== me.id) { const tu = await U.get(hatTo, { type: "json" }); if (!tu) return err("notfound", 404); if (await blockedEither(me.id, hatTo)) return err("blocked", 403); }
+      }
       else {
         idx = Number(b.i); sid2 = String(b.sid || "");
         const s2 = await S.get(sid2 || "x", { type: "json" });
@@ -863,12 +918,13 @@ async function route(req) {
         if (!buf.length || buf.length > 1.5 * 1024 * 1024) return err("receipt", 413);
         receipt = rid(); await M.set("pb/" + receipt, buf); await M.setJSON("pm/" + receipt, { sid: "pay", type: "image/jpeg" });
       }
-      const pay = { id: rid(), uid: me.id, kind, plan, sid: sid2, i: idx, amount: priceOf(kind, plan, idx, hasPro(me)), method, comment: clip(b.comment, 200), receipt, st: "pending", ts: Date.now() };
+      const pay = { id: rid(), uid: me.id, kind, plan, sid: sid2, i: idx, amount: kind === "hat" ? HATS[plan].p : priceOf(kind, plan, idx, hasPro(me)), ...(kind === "hat" ? { to: hatTo, msg: clip(b.msg, 120), anon: !!b.anon } : {}), method, comment: clip(b.comment, 200), receipt, st: "pending", ts: Date.now() };
       await PAY.setJSON("p:" + String(pay.ts).padStart(13, "0") + ":" + pay.id, pay);
       // админам — «Новая оплата, проверьте поступление» (колокольчик, push и письмо)
-      const what = kind === "pro" ? (plan === "year" ? "Pro на год" : "Pro на месяц") : "Продвижение";
+      const what = kind === "pro" ? (plan === "year" ? "Pro на год" : "Pro на месяц") : kind === "hat" ? "Шапка «" + HATS[plan].n + "»" : "Продвижение";
       const admJob = (async () => { try {
-        const adm = (await Promise.all(String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean).map(byContact))).filter(Boolean);
+        // один аккаунт может стоять в ADMIN_CONTACTS несколько раз (почта, Google…) — уведомление ему одно
+        const adm = [...new Map((await Promise.all(String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean).map(byContact))).filter(Boolean).map((a) => [a.id, a])).values()];
         for (const a of adm) if (a.id !== me.id) await notify(a.id, "payreq", { n: me.name, a: what, m: pay.amount }, "Новая оплата: " + me.name + " — " + what + ", $" + pay.amount + ". Проверьте поступление и подтвердите в Настройки → Платежи и реквизиты.");
       } catch {} })();
       if (CTX && typeof CTX.waitUntil === "function") CTX.waitUntil(admJob); else await admJob;
@@ -902,10 +958,12 @@ async function route(req) {
         await PAY.setJSON("r:" + String(rf.ts).padStart(13, "0") + ":" + rf.id, rf);
         for (const r of used) { r.v.rf = rf.id; await PAY.setJSON(r.key, r.v); }
         const txt = "Запрос на возврат $" + amount + ": " + me.name + " отменил(а) " + (kind === "pro" ? "Pro" : "продвижение «" + rf.title + "»") + ". Откройте Настройки → Платежи и реквизиты.";
+        const am = new Map();
         for (const c of String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean)) {
           const a = await byContact(c);
-          if (a) await notify(a.id, "rfreq", { n: me.name, a: "$" + amount }, isMail(c) ? txt : null);
+          if (a) am.set(a.id, (am.get(a.id) || false) || isMail(c));
         }
+        for (const [aid, ml] of am) await notify(aid, "rfreq", { n: me.name, a: "$" + amount }, ml ? txt : null);
       }
       return json({ ok: true, refund: rf });
     }
@@ -953,6 +1011,9 @@ async function route(req) {
           const from = hasPro(u) && u.proUntil ? u.proUntil : Date.now();
           u.pro = row.plan; u.proUntil = from + (row.plan === "year" ? 365 : 30) * DAY;
           await U.setJSON(u.id, u);
+        } else if (row.kind === "hat") {
+          const buyer = await U.get(row.uid, { type: "json" });
+          if (!buyer || !(await hatGive(row.to || row.uid, row.plan, buyer, row.msg, row.anon))) return err("notfound", 404);
         } else {
           const s4 = await S.get(row.sid, { type: "json" }), o = PROMO[row.i];
           if (!s4 || !o) return err("notfound", 404);
@@ -964,12 +1025,12 @@ async function route(req) {
       } else { row.st = "rejected"; row.reason = clip(b.reason, 200); }
       row.by = me.id; row.at = Date.now();
       // письмо-чек: что оплачено, сумма, способ, до какого числа действует
-      const what = row.kind === "pro" ? (row.plan === "year" ? "Pro на год" : "Pro на месяц") : "Продвижение";
+      const what = row.kind === "pro" ? (row.plan === "year" ? "Pro на год" : "Pro на месяц") : row.kind === "hat" ? "Шапка «" + ((HATS[row.plan] || {}).n || "") + "»" : "Продвижение";
       let till = 0;
-      if (row.st === "approved") { if (row.kind === "pro") { const u2 = await U.get(row.uid, { type: "json" }); till = (u2 && u2.proUntil) || 0; } else { const s6 = await S.get(row.sid, { type: "json" }); till = (s6 && s6.promo && s6.promo.until) || 0; if (s6) row.title = s6.title; if (s6) await K.set("pu:" + row.uid + ":" + s6.id, String(till)); } }
+      if (row.st === "approved" && row.kind !== "hat") { if (row.kind === "pro") { const u2 = await U.get(row.uid, { type: "json" }); till = (u2 && u2.proUntil) || 0; } else { const s6 = await S.get(row.sid, { type: "json" }); till = (s6 && s6.promo && s6.promo.until) || 0; if (s6) row.title = s6.title; if (s6) await K.set("pu:" + row.uid + ":" + s6.id, String(till)); } }
       const dd = (t) => { const x = new Date(t + 6 * 3600000); return String(x.getUTCDate()).padStart(2, "0") + "." + String(x.getUTCMonth() + 1).padStart(2, "0") + "." + x.getUTCFullYear(); };
       const MTH = { qr: "QR-код", card: "перевод на карту / по номеру", crypto: "криптовалюта USDT" };
-      const check = "Оплата подтверждена — спасибо!\n\nЧек Kurulush\nУслуга: " + what + (row.title ? " («" + row.title + "»)" : "") + "\nСумма: $" + row.amount + "\nСпособ: " + (MTH[row.method] || row.method) + "\nДата оплаты: " + dd(row.ts) + (till ? "\nДействует до: " + dd(till) : "") + "\nНомер платежа: " + row.id + "\n\nОтменить можно в любой момент в Настройки → Аккаунт — вернём деньги за неиспользованные дни.";
+      const check = "Оплата подтверждена — спасибо!\n\nЧек Kurulush\nУслуга: " + what + (row.title ? " («" + row.title + "»)" : "") + "\nСумма: $" + row.amount + "\nСпособ: " + (MTH[row.method] || row.method) + "\nДата оплаты: " + dd(row.ts) + (till ? "\nДействует до: " + dd(till) : "") + "\nНомер платежа: " + row.id + (row.kind === "hat" ? "" : "\n\nОтменить можно в любой момент в Настройки → Аккаунт — вернём деньги за неиспользованные дни.");
       await notify(row.uid, row.st === "approved" ? "payok" : "payno", { a: what, t: row.title || "" }, row.st === "approved" ? check : null);
       await PAY.setJSON(rec.key, row);
       return json({ ok: true });
@@ -1424,7 +1485,8 @@ async function route(req) {
       await RV.setJSON(key, r);
       const job = (async () => {
         try {
-          for (const c of String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean)) { const a = await byContact(c); if (a && a.id !== me.id) await notify(a.id, "rvnew", { n: me.name, a: "★".repeat(stars), text: text.slice(0, 120) || "—", go: "/#go=n" }); }
+          const seenR = new Set();
+          for (const c of String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean)) { const a = await byContact(c); if (a && a.id !== me.id && !seenR.has(a.id) && seenR.add(a.id)) await notify(a.id, "rvnew", { n: me.name, a: "★".repeat(stars), text: text.slice(0, 120) || "—", go: "/#go=n" }); }
           if (text && process.env.ANTHROPIC_API_KEY) {
             const ai = await aiReview(r);
             if (ai) {
@@ -1919,7 +1981,7 @@ async function route(req) {
   };
   // чат поддержки "sup_<uid>": пишет пользователь, отвечает любой админ платформы (ADMIN_CONTACTS); пользователь видит собеседника как «Поддержка Kurulush»
   const SUPU = { id: "support", name: "Поддержка Kurulush" };
-  const adminUsers = async () => (await Promise.all(String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean).map(byContact))).filter(Boolean);
+  const adminUsers = async () => [...new Map((await Promise.all(String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean).map(byContact))).filter(Boolean).map((a) => [a.id, a])).values()];
   const dmAccess0 = async (cid) => {
     // «Избранное» — чат с самим собой "fav_<uid>" (заметки, пересланные сообщения, файлы). Видит только владелец
     if (String(cid).startsWith("fav_")) return String(cid).slice(4) === me.id ? { other: null, title: null, fav: true } : null;
