@@ -43,7 +43,20 @@ const pollView = (pl, uid) => {
 // срок голосования: h часов от сейчас (до 30 дней); 0 — без срока
 const pollEnd = (h) => { const n = Number(h) || 0; return n > 0 ? Date.now() + Math.min(n, 720) * 3600000 : 0; };
 // закреп на время: 1 ч / 1 день / неделя; 0 — навсегда. Истёкшие закрепы просто не показываются
-const pinUntil = (h) => ([1, 24, 168].includes(Number(h)) ? Date.now() + Number(h) * 3600000 : 0);
+// курс доллара Нацбанка КР (официальный, обновляется раз в день): кэш в K "nbkr" на 6 часов; если сайт НБКР недоступен — последний сохранённый
+async function nbkrRate(K) {
+  let c = null; try { c = await K.get("nbkr", { type: "json" }); } catch (e) { c = null; }
+  if (c && c.r && Date.now() - (c.at || 0) < 6 * 3600000) return c;
+  try {
+    const ac = new AbortController(); const tm = setTimeout(() => ac.abort(), 4000);
+    const x = await (await fetch("https://www.nbkr.kg/XML/daily.xml", { signal: ac.signal })).text(); clearTimeout(tm);
+    const mm = x.match(/ISOCode="USD"[\s\S]{0,200}?<Value>\s*([\d.,]+)\s*<\/Value>/i), dd = x.match(/Date="([\d.]+)"/);
+    const r = mm ? Math.round(parseFloat(mm[1].replace(",", ".")) * 100) / 100 : 0;
+    if (r > 10 && r < 1000) { const v = { r, d: dd ? dd[1] : "", at: Date.now() }; await K.setJSON("nbkr", v); return v; }
+  } catch (e) { /* нет связи с НБКР */ }
+  return c || { r: 0, d: "" };
+}
+const pinUntil = (h) => ([1, 24, 168, 720].includes(Number(h)) ? Date.now() + Number(h) * 3600000 : 0);
 const pinAlive = (pb, k) => !(pb && pb[k] && pb[k].until && pb[k].until <= Date.now());
 const MEDIA_OK = ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4", "video/webm", "video/quicktime"];
 // голосовые сообщения (запись в браузере: Chrome/Android — webm/ogg, iPhone — mp4/aac)
@@ -817,7 +830,8 @@ async function route(req) {
   if (p[0] === "pay" && p[1] === "info") {
     const stt = (await PAY.get("s:main", { type: "json" })) || {};
     // реквизиты для оплаты Pro/продвижения: карта, номер телефона (MBank/O!Bank), платёжные ссылки банков, криптокошелёк USDT
-    const payOut = () => ({ card: stt.card || "", rate: stt.rate || 0, hasQr: !!stt.qr, phone: stt.phone || "", mb: stt.mb || "", ob: stt.ob || "", crypto: stt.caddr ? { addr: stt.caddr, net: stt.cnet || "TRC20" } : null });
+    const nb = await nbkrRate(K);
+    const payOut = () => ({ card: stt.card || "", rate: stt.rate || nb.r || 0, rateSrc: stt.rate ? "manual" : nb.r ? "nbkr" : "", nbkr: nb.r || 0, nbkrDate: nb.d || "", hasQr: !!stt.qr, phone: stt.phone || "", mb: stt.mb || "", ob: stt.ob || "", crypto: stt.caddr ? { addr: stt.caddr, net: stt.cnet || "TRC20" } : null });
     const httpsOnly = (v) => { const s = String(v || "").trim().slice(0, 400); return /^https:\/\/[^\s"'<>]+$/i.test(s) ? s : ""; };
     if (m === "GET") return json(payOut());
     if (m === "PUT") {
@@ -986,7 +1000,7 @@ async function route(req) {
     if (m === "GET" && !p[1]) {
       if (!isPlat(me)) return err("forbidden", 403);
       const rows = (await list(PAY, "p:")).map((x) => x.v).sort((a, b) => b.ts - a.ts).slice(0, 100), out = [];
-      for (const r of rows) { const u = await U.get(r.uid, { type: "json" }); let title = ""; if (r.sid) { const s3 = await S.get(r.sid, { type: "json" }); title = s3 ? s3.title : ""; } out.push({ ...r, receipt: !!r.receipt, user: u ? lite(u) : { name: "удалён" }, title }); }
+      for (const r of rows) { const u = await U.get(r.uid, { type: "json" }); let title = ""; if (r.sid) { const s3 = await S.get(r.sid, { type: "json" }); title = s3 ? s3.title : ""; } const tu = r.to && r.to !== r.uid ? await U.get(r.to, { type: "json" }) : null; out.push({ ...r, receipt: !!r.receipt, user: u ? lite(u) : { name: "удалён" }, title, toUser: tu ? lite(tu) : null }); }
       const rfs = [];
       for (const r of (await list(PAY, "r:")).map((x) => x.v).sort((a, b) => b.ts - a.ts).slice(0, 50)) { const u = await U.get(r.uid, { type: "json" }); rfs.push({ ...r, user: u ? lite(u) : { name: "удалён" } }); }
       return json({ payments: out, refunds: rfs });
