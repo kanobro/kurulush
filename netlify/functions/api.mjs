@@ -160,7 +160,7 @@ const PT = {
   req: [["📝 Новая заявка", "{n} хочет в команду «{t}»"], ["📝 New request", "{n} wants to join “{t}”"], ["📝 Жаңы арыз", "{n} «{t}» командасына кошулгусу келет"]],
   reqok: [["🎉 Вас приняли!", "Вы в команде «{t}». Чат проекта открыт"], ["🎉 You're in!", "You joined “{t}”. The project chat is open"], ["🎉 Сизди кабыл алышты!", "Сиз «{t}» командасындасыз. Долбоордун чаты ачык"]],
   reqno: [["Заявка отклонена", "Заявку в «{t}» отклонили. Посмотрите другие проекты"], ["Request declined", "Your request to “{t}” was declined. Check other projects"], ["Арыз четке кагылды", "«{t}» долбооруна арызыңыз четке кагылды. Башка долбоорлорду караңыз"]],
-  hatgift: [["🎁 Вам подарили шапку", "«{a}» · {n}"], ["🎁 You got a hat", "“{a}” · {n}"], ["🎁 Сизге баш кийим белек кылышты", "«{a}» · {n}"]],
+  hatgift: [["🎁 Вам сделали подарок", "«{a}» · {n}"], ["🎁 You got a gift", "“{a}” · {n}"], ["🎁 Сизге белек жасашты", "«{a}» · {n}"]],
   payok: [["✅ Оплата подтверждена", "{a} — включено"], ["✅ Payment confirmed", "{a} is now active"], ["✅ Төлөм ырасталды", "{a} — күйгүзүлдү"]],
   payno: [["❌ Оплата отклонена", "{a}: проверьте перевод и чек"], ["❌ Payment declined", "{a}: check the transfer and receipt"], ["❌ Төлөм четке кагылды", "{a}: которууну жана чекти текшериңиз"]],
   payreq: [["💳 Новая оплата", "{n} оплатил(а): {a}. Проверьте поступление"], ["💳 New payment", "{n} paid: {a}. Check the transfer"], ["💳 Жаңы төлөм", "{n} төлөдү: {a}. Түшкөнүн текшериңиз"]],
@@ -921,7 +921,7 @@ async function route(req) {
       const pay = { id: rid(), uid: me.id, kind, plan, sid: sid2, i: idx, amount: kind === "hat" ? HATS[plan].p : priceOf(kind, plan, idx, hasPro(me)), ...(kind === "hat" ? { to: hatTo, msg: clip(b.msg, 120), anon: !!b.anon } : {}), method, comment: clip(b.comment, 200), receipt, st: "pending", ts: Date.now() };
       await PAY.setJSON("p:" + String(pay.ts).padStart(13, "0") + ":" + pay.id, pay);
       // админам — «Новая оплата, проверьте поступление» (колокольчик, push и письмо)
-      const what = kind === "pro" ? (plan === "year" ? "Pro на год" : "Pro на месяц") : kind === "hat" ? "Шапка «" + HATS[plan].n + "»" : "Продвижение";
+      const what = kind === "pro" ? (plan === "year" ? "Pro на год" : "Pro на месяц") : kind === "hat" ? "Подарок «" + HATS[plan].n + "»" : "Продвижение";
       const admJob = (async () => { try {
         // один аккаунт может стоять в ADMIN_CONTACTS несколько раз (почта, Google…) — уведомление ему одно
         const adm = [...new Map((await Promise.all(String(process.env.ADMIN_CONTACTS || "").split(",").map((x) => x.trim()).filter(Boolean).map(byContact))).filter(Boolean).map((a) => [a.id, a])).values()];
@@ -1025,7 +1025,7 @@ async function route(req) {
       } else { row.st = "rejected"; row.reason = clip(b.reason, 200); }
       row.by = me.id; row.at = Date.now();
       // письмо-чек: что оплачено, сумма, способ, до какого числа действует
-      const what = row.kind === "pro" ? (row.plan === "year" ? "Pro на год" : "Pro на месяц") : row.kind === "hat" ? "Шапка «" + ((HATS[row.plan] || {}).n || "") + "»" : "Продвижение";
+      const what = row.kind === "pro" ? (row.plan === "year" ? "Pro на год" : "Pro на месяц") : row.kind === "hat" ? "Подарок «" + ((HATS[row.plan] || {}).n || "") + "»" : "Продвижение";
       let till = 0;
       if (row.st === "approved" && row.kind !== "hat") { if (row.kind === "pro") { const u2 = await U.get(row.uid, { type: "json" }); till = (u2 && u2.proUntil) || 0; } else { const s6 = await S.get(row.sid, { type: "json" }); till = (s6 && s6.promo && s6.promo.until) || 0; if (s6) row.title = s6.title; if (s6) await K.set("pu:" + row.uid + ":" + s6.id, String(till)); } }
       const dd = (t) => { const x = new Date(t + 6 * 3600000); return String(x.getUTCDate()).padStart(2, "0") + "." + String(x.getUTCMonth() + 1).padStart(2, "0") + "." + x.getUTCFullYear(); };
