@@ -1948,6 +1948,7 @@ async function route(req) {
     const last = (pvT(msg.text) || (msg.att ? "📎 " + msg.att.name : msg.poll ? "📊 " + msg.poll.q : "")).slice(0, 60);
     const pv = (pvT(msg.text) || (msg.att ? "📎 " + msg.att.name : msg.poll ? "📊 " + msg.poll.q : "")).slice(0, 140);
     // «Без звука» у конкретного чата (K "mute:<uid>:<cid>") — push этому человеку не уходит, счётчик в приложении остаётся (серым)
+    const dmPush = async (uid, title) => { try { if (!uid || (await K.get("mute:" + uid + ":" + cid))) return; await pushTo(uid, "dm", () => ({ t: title, b: pv || "…", u: "/#go=c:" + cid })); } catch {} };
     if (d.fav) { await I.setJSON(me.id + ":" + cid, { cid, title: "Избранное", with: "Избранное", wid: null, fav: 1, last, ts, unread: 0, rd: ts }); return; }
     if (d.sup) {
       const su = d.sup;
@@ -2192,6 +2193,9 @@ async function route(req) {
       // фото и актуальное имя собеседника в личных чатах
       await Promise.all(rows.map(async (r) => { if (!r.wid) return; const [pu, lsv] = await Promise.all([U.get(r.wid, { type: "json" }), K.get("ls:" + r.wid)]); if (pu) { r.wph = okImg(pu.thumb); r.ls = lsOut(pu, lsv); if (String(r.cid).startsWith("dm_")) r.title = pu.name; else r.with = pu.name; } else r.gone = true; }));
       // личные чаты «без звука» — одним запросом списка ключей
+      const mpx = "mute:" + me.id + ":", muteSet = new Set((await keysOf(K, mpx)).map((k) => k.slice(mpx.length)));
+      for (const r of rows) if (muteSet.has(String(r.cid))) r.muted = true;
+      return json({ chats: rows, groups: groups.sort((a, b) => b.ts - a.ts) });
     }
     const cid = p[1];
     // «Удалить чат» (как в Telegram «удалить у себя»): строка уходит из моего списка, история до этого момента скрывается у меня; у собеседника всё остаётся
