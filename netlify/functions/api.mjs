@@ -300,7 +300,7 @@ const hatOn = (u) => (u.hat && HATS[u.hat] && (u.hats || []).some((x) => x.id ==
 const hatsPub = (u) => (u.hats || []).filter((x) => !x.hid && HATS[x.id]).slice(-60).map((x) => ({ id: x.id, n: x.n || 0, at: x.at, from: x.anon ? null : x.from || null, fn: x.anon ? null : x.fn || null }));
 // несколько аккаунтов с одного устройства (для админа): uid → id других аккаунтов, входивших с того же устройства (u.devs — хеши последних 5 устройств)
 function sameDev(users) { const byDev = new Map(), out = new Map(); for (const u of users) for (const h of u.devs || []) { if (!byDev.has(h)) byDev.set(h, new Set()); byDev.get(h).add(u.id); } for (const s of byDev.values()) if (s.size > 1) for (const id of s) { const o = out.get(id) || new Set(); for (const x of s) if (x !== id) o.add(x); out.set(id, o); } const r = new Map(); for (const [k, v] of out) r.set(k, [...v]); return r; }
-const lite = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, thumb: okImg(u.thumb), pro: hasPro(u) });
+const lite = (u) => ({ id: u.id, name: u.name, uname: u.uname || null, role: u.role, thumb: okImg(u.thumb), pro: hasPro(u), hat: hatOn(u) });
 const cleanUrl = (x) => {
   let t = String(x || "").trim().slice(0, 200); if (!t) return null;
   if (!/^https?:\/\//i.test(t)) t = "https://" + t;
@@ -874,6 +874,7 @@ async function route(req) {
     u.hats = [...(u.hats || []), { id: hid, n, at: Date.now(), from: gift ? fromU.id : null, fn: gift ? fromU.name : null, anon: gift && !!anon, msg: gift ? clip(msg, 120) : "" }].slice(-200);
     if (!gift) u.hat = hid;
     await U.setJSON(u.id, u);
+    if (!gift) { const UU = u; for (const { v } of await list(S, "")) if (v.own === UU.id && (v.oh || null) !== (hatOn(UU) || null)) await patchS(v.id, (x) => { x.oh = hatOn(UU) || null; }); } // шапка видна в проектах автора
     if (gift) await notify(u.id, "hatgift", { n: anon ? "🤫" : fromU.name, a: HATS[hid].n, h: hid, uid: anon ? null : fromU.id });
     return n;
   };
@@ -887,7 +888,7 @@ async function route(req) {
     if (p[1] === "wear" && m === "POST") {
       const id = b.id ? String(b.id) : null;
       if (id && !(me.hats || []).some((x) => x.id === id)) return err("notmine", 403);
-      me.hat = id; await U.setJSON(me.id, me); return json({ ok: true, hat: hatOn(me) });
+      me.hat = id; await U.setJSON(me.id, me); { const UU = me; for (const { v } of await list(S, "")) if (v.own === UU.id && (v.oh || null) !== (hatOn(UU) || null)) await patchS(v.id, (x) => { x.oh = hatOn(UU) || null; }); } return json({ ok: true, hat: hatOn(me) });
     }
     // скрыть подарок из профиля / показать (как в Telegram)
     if (p[1] === "hide" && m === "POST") {
